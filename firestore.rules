@@ -47,6 +47,10 @@ service cloud.firestore {
       return cat in ['anciao', 'servo_ministerial', 'estudante'];
     }
 
+    function isValidOptionalStat(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0 && data[key] <= 50000);
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
@@ -270,6 +274,90 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCircuitVisit(data) {
+      return data.keys().hasAll([
+          'visitId', 'visitDate', 'periodLabel', 'circuitOverseerName',
+          'congregationName', 'generalNotes', 'positivePoints',
+          'suggestionsReceived', 'followUpsNeeded',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'visitId', 'visitDate', 'periodLabel', 'circuitOverseerName',
+          'congregationName', 'generalNotes',
+          'midweekAttendance', 'weekendAttendance',
+          'avgPublishers', 'avgRegularPioneers', 'avgAuxiliaryPioneers',
+          'totalPublishers', 'totalRegularPioneers', 'totalAuxiliaryPioneers',
+          'positivePoints', 'suggestionsReceived', 'followUpsNeeded',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.visitId is string && data.visitId.size() >= 4 && data.visitId.size() <= 64 && data.visitId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.visitDate is string && data.visitDate.size() >= 8 && data.visitDate.size() <= 20
+        && data.periodLabel is string && data.periodLabel.size() >= 3 && data.periodLabel.size() <= 60
+        && data.circuitOverseerName is string && data.circuitOverseerName.size() <= 120
+        && data.congregationName is string && data.congregationName.size() >= 2 && data.congregationName.size() <= 140
+        && data.generalNotes is string && data.generalNotes.size() <= 4000
+        && isValidOptionalStat(data, 'midweekAttendance')
+        && isValidOptionalStat(data, 'weekendAttendance')
+        && isValidOptionalStat(data, 'avgPublishers')
+        && isValidOptionalStat(data, 'avgRegularPioneers')
+        && isValidOptionalStat(data, 'avgAuxiliaryPioneers')
+        && isValidOptionalStat(data, 'totalPublishers')
+        && isValidOptionalStat(data, 'totalRegularPioneers')
+        && isValidOptionalStat(data, 'totalAuxiliaryPioneers')
+        && data.positivePoints is string && data.positivePoints.size() <= 4000
+        && data.suggestionsReceived is string && data.suggestionsReceived.size() <= 4000
+        && data.followUpsNeeded is string && data.followUpsNeeded.size() <= 4000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 && data.createdBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceReport(data) {
+      return data.keys().hasAll([
+          'uid', 'publisherName', 'month', 'participated',
+          'hours', 'bibleStudies', 'isAuxiliaryPioneer',
+          'observations', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'publisherName', 'month', 'participated',
+          'hours', 'bibleStudies', 'isAuxiliaryPioneer',
+          'observations', 'status', 'createdAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.publisherName is string && data.publisherName.size() >= 2 && data.publisherName.size() <= 120
+        && data.month is string && data.month.size() >= 4 && data.month.size() <= 20 && data.month.matches('^[0-9]{4}-[0-9]{2}$')
+        && data.participated is bool
+        && data.hours is number && data.hours >= 0 && data.hours <= 500
+        && data.bibleStudies is number && data.bibleStudies >= 0 && data.bibleStudies <= 200
+        && data.isAuxiliaryPioneer is bool
+        && data.observations is string && data.observations.size() <= 1000
+        && data.status is string && data.status in ['unico', 'duplicado']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSpeakerAssignment(data) {
+      return data.keys().hasAll([
+          'date', 'month', 'congregation', 'speakerName',
+          'themeNumber', 'themeText', 'invitedCongregation',
+          'updatedBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'month', 'congregation', 'speakerName',
+          'themeNumber', 'themeText', 'invitedCongregation',
+          'updatedBy', 'createdAt'
+        ])
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.month is string && data.month.size() >= 3 && data.month.size() <= 40
+        && data.congregation is string && data.congregation.size() >= 1 && data.congregation.size() <= 120
+        && data.speakerName is string && data.speakerName.size() >= 2 && data.speakerName.size() <= 120
+        && data.themeNumber is number && data.themeNumber >= 0 && data.themeNumber <= 500
+        && data.themeText is string && data.themeText.size() >= 1 && data.themeText.size() <= 200
+        && data.invitedCongregation is string && data.invitedCongregation.size() >= 1 && data.invitedCongregation.size() <= 120
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -385,7 +473,7 @@ service cloud.firestore {
 
     match /weeks/{weekId} {
       allow get: if isValidId(weekId) && isSignedIn() && (resource.data.status == 'publicada' || isElder());
-      allow list: if isSignedIn() && (resource.data.status == 'publicada' || resource.data.updatedBy == request.auth.uid || isBootstrappedElder());
+      allow list: if isSignedIn() && (resource.data.status == 'publicada' || resource.data.updatedBy == request.auth.uid || isElder());
 
       allow create: if isValidId(weekId)
         && isElder()
@@ -408,7 +496,7 @@ service cloud.firestore {
 
     match /schedules/{weekId} {
       allow get: if isValidId(weekId) && isSignedIn() && (resource.data.status == 'publicada' || isElder());
-      allow list: if isSignedIn() && (resource.data.status == 'publicada' || resource.data.updatedBy == request.auth.uid || isBootstrappedElder());
+      allow list: if isSignedIn() && (resource.data.status == 'publicada' || resource.data.updatedBy == request.auth.uid || isElder());
 
       allow create: if isValidId(weekId)
         && isElder()
@@ -463,6 +551,69 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(userId) && (isElder() || isOwner(userId));
+    }
+
+    match /circuitVisits/{visitId} {
+      allow get: if isValidId(visitId) && isElder();
+      allow list: if isSignedIn() && (isElder() || resource.data.createdBy == request.auth.uid || resource.data.updatedBy == request.auth.uid);
+
+      allow create: if isValidId(visitId)
+        && isElder()
+        && isValidCircuitVisit(incoming())
+        && incoming().visitId == visitId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(visitId)
+        && isElder()
+        && isValidCircuitVisit(incoming())
+        && incoming().visitId == existing().visitId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(visitId) && isElder();
+    }
+
+    match /serviceReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().uid == request.auth.uid || isElder());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isElder());
+
+      allow create: if isValidId(reportId)
+        && isSignedIn()
+        && isValidServiceReport(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(reportId)
+        && isElder()
+        && isValidServiceReport(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isValidId(reportId) && (isElder() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+
+    match /speakerAssignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.themeNumber >= 0;
+
+      allow create: if isValidId(assignmentId)
+        && isElder()
+        && isValidSpeakerAssignment(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(assignmentId)
+        && isElder()
+        && isValidSpeakerAssignment(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isValidId(assignmentId) && isElder();
     }
   }
 }

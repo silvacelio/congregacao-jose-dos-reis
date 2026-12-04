@@ -7,6 +7,9 @@
 3. **Privacidade das Anotações Pessoais**: Documentos em `/users/{uid}/notes/{noteId}` são acessíveis exclusivamente ao próprio `uid` autenticado (`isOwner(uid)`). Nem mesmo anciãos têm acesso às anotações privadas de outros irmãos.
 4. **Isolamento de PII**: E-mail e telefone em `/users/{uid}/private/{docId}` e `/participants/{id}/private/{docId}` ficam separados das coleções públicas/congregacionais e restritos ao dono ou aos anciãos.
 5. **Integridade Temporal e Estrutural**: Todo `create` exige `createdAt == request.time`, todo `update` exige `updatedAt == request.time` e campos imutáveis preservados, com validação estrita de `hasAll`/`hasOnly` e limites `.size()` em todas as strings e arrays.
+6. **Relatórios da Visita do Superintendente de Circuito (`/circuitVisits/{visitId}`)**: Apenas anciãos verificados (`isElder()`) podem ler, criar, editar ou excluir registros de visita; `createdBy`, `visitId` e `createdAt` são imutáveis após criação e campos numéricos aceitam apenas valores entre `0` e `50000`.
+7. **Relatórios Mensais de Serviço (`/serviceReports/{reportId}`)**: Publicadores autenticados podem enviar seus próprios relatórios (`uid == request.auth.uid`) e consultar/excluir apenas seus próprios envios; somente anciãos verificados (`isElder()`) podem listar, revisar, atualizar ou excluir relatórios de toda a congregação.
+8. **Escala de Oradores (`/speakerAssignments/{assignmentId}`)**: Irmãos autenticados podem visualizar a escala de oradores visitantes; somente anciãos verificados (`isElder()`) podem criar, editar ou excluir designações de oradores.
 
 ## 2. Payloads Adversariais ("Dirty Dozen")
 

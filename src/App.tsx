@@ -1,293 +1,1939 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
   BookOpen,
-  CheckCircle2,
-  Compass,
+  ClipboardList,
+  FileSpreadsheet,
+  Home,
   Menu,
-  X,
+  Moon,
+  Sun,
+  Type,
+  Users,
 } from 'lucide-react';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from './firebase';
+import {
+  AllowedPartKey,
+  AppTab,
+  AssignmentHistoryItem,
+  CircuitVisitReport,
+  FontScale,
+  Participant,
+  ParticipantCategory,
+  RegistrationRequest,
+  ServiceReport,
+  SpeakerAssignment,
+  ThemeMode,
+  UserNote,
+  UserNotification,
+  UserProfile,
+  UserRole,
+  WeekSchedule,
+  WeekWorkbook,
+} from './types';
+import {
+  createBlankScheduleFromWorkbook,
+  duplicateWeekForNextWeek,
+  getInitialParticipantsSeed,
+  getInitialWorkbookSeed,
+  OFFICIAL_ELDERS,
+  OFFICIAL_MINISTERIAL_SERVANTS,
+  OFFICIAL_PUBLISHERS,
+  PLACEHOLDER_SEED_NAMES,
+} from './utils/workbookTemplates';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { RiverBackground } from './components/RiverBackground';
-import { SystemCard } from './components/SystemCard';
-import { WelcomeModal } from './components/WelcomeModal';
+import { WelcomeScreen } from './components/WelcomeScreen';
+import { HomeView } from './components/HomeView';
+import { WorkbookView } from './components/WorkbookView';
+import { ScheduleView } from './components/ScheduleView';
+import { ParticipantsAndMoreView } from './components/ParticipantsAndMoreView';
+import { ServiceReportsTab } from './components/ServiceReportsTab';
+import { OradoresTab } from './components/OradoresTab';
+import { CircuitVisitSavePayload } from './components/CircuitVisitReportTab';
 
-const WORKBOOK_SYSTEM_URL =
-  'https://apostila-vida-e-ministerio.vercel.app/';
-const REPORT_SYSTEM_URL = 'https://relatorio-congregacao-5mld.vercel.app/';
+const BOOTSTRAPPED_ELDER_EMAIL = 'silvaevangcelio@gmail.com';
 
-const AVAILABLE_RESOURCES = [
-  'Apostila Vida e Ministério',
-  'Relatório Congregação',
-  'Escalas',
-  'Designações',
-  'Indicadores',
-  'Organização Congregacional',
-];
+function AppContent() {
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [elderDocExists, setElderDocExists] = useState(false);
 
-export default function App() {
-  const [showWelcomePopup, setShowWelcomePopup] = useState(true);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem('jvm_theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
+  const [fontScale, setFontScale] = useState<FontScale>(() => {
+    const saved = localStorage.getItem('jvm_font_scale');
+    if (saved === 'large' || saved === 'xlarge') return saved;
+    return 'normal';
+  });
 
-  const handleCloseMobileMenu = () => {
-    setMobileMenuOpen(false);
+  const [activeTab, setActiveTab] = useState<AppTab>('inicio');
+  const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [weeks, setWeeks] = useState<WeekWorkbook[]>([]);
+  const [schedules, setSchedules] = useState<WeekSchedule[]>([]);
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [historyItems, setHistoryItems] = useState<AssignmentHistoryItem[]>([]);
+  const [notes, setNotes] = useState<UserNote[]>([]);
+  const [notifications, setNotifications] = useState<UserNotification[]>([]);
+  const [registrationRequests, setRegistrationRequests] = useState<RegistrationRequest[]>([]);
+  const [participantPhones, setParticipantPhones] = useState<Record<string, string>>({});
+  const [circuitVisits, setCircuitVisits] = useState<CircuitVisitReport[]>([]);
+  const [serviceReports, setServiceReports] = useState<ServiceReport[]>([]);
+  const [speakerAssignments, setSpeakerAssignments] = useState<SpeakerAssignment[]>([]);
+
+  const [activeNoteTarget, setActiveNoteTarget] = useState<{
+    partId: string;
+    partTitle: string;
+  } | null>(null);
+  const [triggerCreateBlank, setTriggerCreateBlank] = useState(false);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [participantsLoaded, setParticipantsLoaded] = useState(false);
+  const autoSyncedRef = useRef(false);
+  const cleanedBibleReadingTitleRef = useRef(false);
+
+  const pendingRegRef = useRef<{
+    displayName: string;
+    requestedCategory: UserRole;
+  } | null>(null);
+
+  const isElder = useMemo(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return false;
+    if (firebaseUser.email === BOOTSTRAPPED_ELDER_EMAIL) return true;
+    return elderDocExists || profile?.role === 'anciao';
+  }, [firebaseUser, elderDocExists, profile]);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3500);
   };
 
+  // Sync HTML theme class & font scale
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem('jvm_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.fontScale = fontScale;
+    localStorage.setItem('jvm_font_scale', fontScale);
+  }, [fontScale]);
+
+  // Startup connection check
+  useEffect(() => {
+    testConnection();
+  }, []);
+
+  // Auth listener & initial profile creation
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setProfile(null);
+        setElderDocExists(false);
+        setWeeks([]);
+        setSchedules([]);
+        setParticipants([]);
+        setHistoryItems([]);
+        setNotes([]);
+        setNotifications([]);
+        setRegistrationRequests([]);
+        setParticipantPhones({});
+        setCircuitVisits([]);
+        setServiceReports([]);
+        setSpeakerAssignments([]);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const isBootstrap =
+          user.emailVerified && user.email === BOOTSTRAPPED_ELDER_EMAIL;
+        const userRef = doc(db, 'users', user.uid);
+        const snap = await getDoc(userRef);
+
+        const pendingReg = pendingRegRef.current;
+        pendingRegRef.current = null;
+
+        if (!snap.exists()) {
+          const rawChosen =
+            pendingReg?.displayName || user.displayName || 'Irmão da Congregação';
+          const chosenName =
+            rawChosen.trim().length >= 2 ? rawChosen.trim() : 'Irmão da Congregação';
+          const initialRole: UserRole = isBootstrap ? 'anciao' : 'publicador';
+
+          await setDoc(userRef, {
+            uid: user.uid,
+            displayName: chosenName.slice(0, 120),
+            role: initialRole,
+            fontScale,
+            theme,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          await setDoc(doc(db, 'users', user.uid, 'private', 'contact'), {
+            uid: user.uid,
+            email: (user.email || '').slice(0, 200),
+            updatedAt: serverTimestamp(),
+          });
+
+          if (pendingReg && !isBootstrap) {
+            await setDoc(doc(db, 'registrationRequests', user.uid), {
+              uid: user.uid,
+              displayName: chosenName.slice(0, 120),
+              requestedCategory: pendingReg.requestedCategory,
+              status: 'pendente',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        if (isBootstrap) {
+          const elderRef = doc(db, 'elders', user.uid);
+          const elderSnap = await getDoc(elderRef);
+          if (!elderSnap.exists()) {
+            const rawElderName = user.displayName || 'Ancião Administrador';
+            const safeElderName =
+              rawElderName.trim().length >= 2
+                ? rawElderName.trim().slice(0, 120)
+                : 'Ancião Administrador';
+            await setDoc(elderRef, {
+              uid: user.uid,
+              email: (user.email || '').slice(0, 200),
+              displayName: safeElderName,
+              grantedBy: user.uid,
+              createdAt: serverTimestamp(),
+            });
+          }
+        }
+      } catch (err) {
+        console.error('Erro ao inicializar perfil do usuário:', err);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Real-time listeners (strictly gated on authReady && firebaseUser)
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+
+    const unsubProfile = onSnapshot(
+      doc(db, 'users', firebaseUser.uid),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as UserProfile;
+          setProfile(data);
+          if (data.theme === 'dark' || data.theme === 'light') {
+            setTheme(data.theme);
+          }
+          if (
+            data.fontScale === 'normal' ||
+            data.fontScale === 'large' ||
+            data.fontScale === 'xlarge'
+          ) {
+            setFontScale(data.fontScale);
+          }
+        }
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`)
+    );
+
+    const unsubElder = onSnapshot(
+      doc(db, 'elders', firebaseUser.uid),
+      (snap) => {
+        setElderDocExists(snap.exists());
+      },
+      (error) => handleFirestoreError(error, OperationType.GET, `elders/${firebaseUser.uid}`)
+    );
+
+    const unsubParticipants = onSnapshot(
+      query(
+        collection(db, 'participants'),
+        where('category', 'in', ['anciao', 'servo_ministerial', 'estudante'])
+      ),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Participant, 'id'>),
+        }));
+        setParticipants(list);
+        setParticipantsLoaded(true);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'participants')
+    );
+
+    const unsubHistory = onSnapshot(
+      query(
+        collection(db, 'assignmentHistory'),
+        where('section', 'in', ['presidencia', 'tesouros', 'ministerio', 'vida_crista'])
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AssignmentHistoryItem, 'id'>),
+          }))
+          .sort((a, b) => (b.meetingDate || '').localeCompare(a.meetingDate || ''));
+        setHistoryItems(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'assignmentHistory')
+    );
+
+    const unsubNotes = onSnapshot(
+      query(
+        collection(db, 'users', firebaseUser.uid, 'notes'),
+        where('uid', '==', firebaseUser.uid)
+      ),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<UserNote, 'id'>),
+        }));
+        setNotes(list);
+      },
+      (error) =>
+        handleFirestoreError(error, OperationType.LIST, `users/${firebaseUser.uid}/notes`)
+    );
+
+    const unsubNotifs = onSnapshot(
+      query(
+        collection(db, 'users', firebaseUser.uid, 'notifications'),
+        where('uid', '==', firebaseUser.uid)
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<UserNotification, 'id'>),
+          }))
+          .sort((a, b) => {
+            const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+            const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+            return tb - ta;
+          });
+        setNotifications(list);
+      },
+      (error) =>
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          `users/${firebaseUser.uid}/notifications`
+        )
+    );
+
+    const unsubSpeakers = onSnapshot(
+      query(
+        collection(db, 'speakerAssignments'),
+        where('themeNumber', '>=', 0),
+        limit(200)
+      ),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SpeakerAssignment, 'id'>),
+        }));
+        setSpeakerAssignments(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'speakerAssignments')
+    );
+
+    return () => {
+      unsubProfile();
+      unsubElder();
+      unsubParticipants();
+      unsubHistory();
+      unsubNotes();
+      unsubNotifs();
+      unsubSpeakers();
+    };
+  }, [authReady, firebaseUser]);
+
+  // Separate listener for weeks, schedules, and registrationRequests depending on isElder
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+
+    const weeksQuery = isElder
+      ? collection(db, 'weeks')
+      : query(collection(db, 'weeks'), where('status', '==', 'publicada'));
+
+    const unsubWeeks = onSnapshot(
+      weeksQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as WeekWorkbook)
+          .sort((a, b) => b.startDate.localeCompare(a.startDate));
+        setWeeks(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'weeks')
+    );
+
+    const schedulesQuery = isElder
+      ? collection(db, 'schedules')
+      : query(collection(db, 'schedules'), where('status', '==', 'publicada'));
+
+    const unsubSchedules = onSnapshot(
+      schedulesQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as WeekSchedule);
+        setSchedules(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'schedules')
+    );
+
+    const reportsQuery = isElder
+      ? query(collection(db, 'serviceReports'), limit(200))
+      : query(
+          collection(db, 'serviceReports'),
+          where('uid', '==', firebaseUser.uid),
+          limit(50)
+        );
+
+    const unsubReports = onSnapshot(
+      reportsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ServiceReport, 'id'>),
+        }));
+        setServiceReports(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'serviceReports')
+    );
+
+    let unsubReqs = () => {};
+    let unsubVisits = () => {};
+    if (isElder) {
+      unsubReqs = onSnapshot(
+        query(
+          collection(db, 'registrationRequests'),
+          where('status', 'in', ['pendente', 'aprovado'])
+        ),
+        (snap) => {
+          const list = snap.docs.map((d) => d.data() as RegistrationRequest);
+          setRegistrationRequests(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'registrationRequests')
+      );
+
+      unsubVisits = onSnapshot(
+        collection(db, 'circuitVisits'),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as CircuitVisitReport)
+            .sort((a, b) => (b.visitDate || '').localeCompare(a.visitDate || ''));
+          setCircuitVisits(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'circuitVisits')
+      );
+    }
+
+    return () => {
+      unsubWeeks();
+      unsubSchedules();
+      unsubReports();
+      unsubReqs();
+      unsubVisits();
+    };
+  }, [authReady, firebaseUser, isElder]);
+
+  const selectedWeekIndex = useMemo(() => {
+    if (weeks.length === 0) return 0;
+    if (!selectedWeekId) return 0;
+    const idx = weeks.findIndex((w) => w.weekId === selectedWeekId);
+    return idx >= 0 ? idx : 0;
+  }, [weeks, selectedWeekId]);
+
+  const handleSelectWeekIndex = (idx: number) => {
+    const target = weeks[idx];
+    setSelectedWeekId(target ? target.weekId : null);
+  };
+
+  const currentWorkbook = weeks[selectedWeekIndex];
+  const currentSchedule = useMemo(() => {
+    if (!currentWorkbook) return undefined;
+    return schedules.find((s) => s.weekId === currentWorkbook.weekId);
+  }, [currentWorkbook, schedules]);
+
+  const notesMap = useMemo(() => {
+    const map: Record<string, UserNote> = {};
+    notes.forEach((n) => {
+      map[`${n.weekId}__${n.partKey}`] = n;
+    });
+    return map;
+  }, [notes]);
+
+  const handleToggleTheme = async () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    if (firebaseUser && profile) {
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid), {
+          theme: next,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      }
+    }
+  };
+
+  const handleChangeFontScale = async (scale: FontScale) => {
+    setFontScale(scale);
+    if (firebaseUser && profile) {
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid), {
+          fontScale: scale,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      }
+    }
+  };
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    setIsSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const firebaseErr = err as { code?: string; message?: string };
+      const code = firebaseErr?.code || '';
+      const message = firebaseErr?.message || (err instanceof Error ? err.message : '');
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+      if (code === 'auth/popup-closed-by-user' || message.includes('popup-closed-by-user')) {
+        return;
+      }
+      if (code === 'auth/cancelled-popup-request') {
+        return;
+      }
+
+      console.error('Erro no login Google:', code, message);
+
+      if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
+        setAuthError(
+          `Domínio não autorizado no Firebase (${host}). Adicione "${host}" em Firebase Console → Authentication → Configurações → Domínios autorizados.`
+        );
+      } else if (code === 'auth/popup-blocked' || message.includes('popup-blocked')) {
+        setAuthError(
+          'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site (ou abra no Chrome/Safari) e tente novamente.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Falha de rede ao conectar com o Google. Verifique sua internet e tente novamente.');
+      } else {
+        setAuthError(
+          `Não foi possível conectar com sua conta Google (${code || 'erro desconhecido'}). Tente novamente.`
+        );
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleCreateAccount = async (payload: {
+    displayName: string;
+    requestedCategory: UserRole;
+  }) => {
+    pendingRegRef.current = payload;
+    await handleSignIn();
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setActiveTab('inicio');
+  };
+
+  const handleSeedInitialData = async () => {
+    if (!firebaseUser || !isElder) return;
+    setIsSeeding(true);
+    try {
+      const wb = getInitialWorkbookSeed(firebaseUser.uid);
+      await setDoc(doc(db, 'weeks', wb.weekId), {
+        ...wb,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const seedPeople = getInitialParticipantsSeed();
+      const createdParticipants: Participant[] = [];
+      const seedBatch = writeBatch(db);
+      for (const person of seedPeople) {
+        const ref = doc(collection(db, 'participants'));
+        seedBatch.set(ref, {
+          ...person,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        createdParticipants.push({ id: ref.id, ...person });
+      }
+      await seedBatch.commit();
+
+      const blankSched = createBlankScheduleFromWorkbook(
+        { ...wb, createdAt: null, updatedAt: null },
+        firebaseUser.uid
+      );
+      const eldersList = createdParticipants.filter((p) => p.category === 'anciao');
+      const servosList = createdParticipants.filter((p) => p.category === 'servo_ministerial');
+      const studentsList = createdParticipants.filter((p) => p.category === 'estudante');
+
+      blankSched.status = 'publicada';
+      if (eldersList[0]) {
+        blankSched.chairmanId = eldersList[0].id;
+        blankSched.chairmanName = eldersList[0].name;
+        blankSched.cbsConductorId = eldersList[0].id;
+        blankSched.cbsConductorName = eldersList[0].name;
+      }
+      if (eldersList[1]) {
+        blankSched.openingPrayerId = eldersList[1].id;
+        blankSched.openingPrayerName = eldersList[1].name;
+      }
+      if (eldersList[2]) {
+        blankSched.closingPrayerId = eldersList[2].id;
+        blankSched.closingPrayerName = eldersList[2].name;
+      }
+      if (servosList[0]) {
+        blankSched.cbsReaderId = servosList[0].id;
+        blankSched.cbsReaderName = servosList[0].name;
+      }
+      if (blankSched.treasuresAssignments[0] && eldersList[1]) {
+        blankSched.treasuresAssignments[0].participantId = eldersList[1].id;
+        blankSched.treasuresAssignments[0].participantName = eldersList[1].name;
+      }
+      if (blankSched.treasuresAssignments[1] && servosList[1]) {
+        blankSched.treasuresAssignments[1].participantId = servosList[1].id;
+        blankSched.treasuresAssignments[1].participantName = servosList[1].name;
+      }
+      if (blankSched.treasuresAssignments[2] && studentsList[0]) {
+        blankSched.treasuresAssignments[2].participantId = studentsList[0].id;
+        blankSched.treasuresAssignments[2].participantName = studentsList[0].name;
+      }
+      if (blankSched.ministryAssignments[0] && studentsList[1] && studentsList[2]) {
+        blankSched.ministryAssignments[0].studentId = studentsList[1].id;
+        blankSched.ministryAssignments[0].studentName = studentsList[1].name;
+        blankSched.ministryAssignments[0].assistantId = studentsList[2].id;
+        blankSched.ministryAssignments[0].assistantName = studentsList[2].name;
+      }
+      if (blankSched.christianLifeAssignments[0] && eldersList[2]) {
+        blankSched.christianLifeAssignments[0].participantId = eldersList[2].id;
+        blankSched.christianLifeAssignments[0].participantName = eldersList[2].name;
+      }
+
+      await setDoc(doc(db, 'schedules', wb.weekId), {
+        ...blankSched,
+        publishedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      showToast('Modelo inicial da Congregação José dos Reis carregado.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'weeks');
+    } finally {
+      setIsSeeding(false);
+    }
+  };
+
+  const handleSaveWorkbook = async (
+    wb: Omit<WeekWorkbook, 'createdAt' | 'updatedAt'>,
+    isNew: boolean
+  ) => {
+    if (!firebaseUser || !isElder) return;
+    const safeWeekId = wb.weekId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
+    const safeLabel = (wb.weekLabel.trim().length >= 3 ? wb.weekLabel.trim() : safeWeekId).slice(0, 100);
+    const sanitizedWb: Omit<WeekWorkbook, 'createdAt' | 'updatedAt'> = {
+      weekId: safeWeekId,
+      weekLabel: safeLabel,
+      startDate: wb.startDate.slice(0, 20),
+      bibleReading: (wb.bibleReading || '').slice(0, 120),
+      openingSong: (wb.openingSong || '').slice(0, 20),
+      transitionSong: (wb.transitionSong || '').slice(0, 20),
+      closingSong: (wb.closingSong || '').slice(0, 20),
+      status: wb.status,
+      treasuresParts: (wb.treasuresParts || []).slice(0, 10),
+      ministryParts: (wb.ministryParts || []).slice(0, 10),
+      christianLifeParts: (wb.christianLifeParts || []).slice(0, 10),
+      cbsPublication: (wb.cbsPublication || '').slice(0, 160),
+      cbsLesson: (wb.cbsLesson || '').slice(0, 160),
+      cbsParagraphs: (wb.cbsParagraphs || '').slice(0, 80),
+      updatedBy: firebaseUser.uid,
+    };
+    const ref = doc(db, 'weeks', safeWeekId);
+    try {
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists() || isNew) {
+        await setDoc(ref, {
+          ...sanitizedWb,
+          createdAt: existingSnap.exists()
+            ? existingSnap.data().createdAt
+            : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setSelectedWeekId(safeWeekId);
+      } else {
+        await updateDoc(ref, {
+          ...sanitizedWb,
+          createdAt: existingSnap.data().createdAt,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast(
+        sanitizedWb.status === 'publicada'
+          ? 'Apostila semanal salva e publicada.'
+          : 'Rascunho da Apostila salvo.'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `weeks/${safeWeekId}`);
+    }
+  };
+
+  const handleSaveSchedule = async (
+    sched: Omit<WeekSchedule, 'createdAt' | 'updatedAt'>,
+    publishNow: boolean,
+    isNew: boolean
+  ) => {
+    if (!firebaseUser || !isElder) return;
+    const safeWeekId = sched.weekId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
+    const safeLabel = (sched.weekLabel.trim().length >= 3 ? sched.weekLabel.trim() : safeWeekId).slice(0, 100);
+    const schedRef = doc(db, 'schedules', safeWeekId);
+    try {
+      const existingSnap = await getDoc(schedRef);
+      const batch = writeBatch(db);
+      const finalStatus = publishNow ? 'publicada' : sched.status;
+
+      const payload: Record<string, unknown> = {
+        weekId: safeWeekId,
+        weekLabel: safeLabel,
+        status: finalStatus,
+        chairmanId: (sched.chairmanId || '').slice(0, 128),
+        chairmanName: (sched.chairmanName || '').slice(0, 120),
+        openingPrayerId: (sched.openingPrayerId || '').slice(0, 128),
+        openingPrayerName: (sched.openingPrayerName || '').slice(0, 120),
+        closingPrayerId: (sched.closingPrayerId || '').slice(0, 128),
+        closingPrayerName: (sched.closingPrayerName || '').slice(0, 120),
+        treasuresAssignments: (sched.treasuresAssignments || []).slice(0, 10),
+        ministryAssignments: (sched.ministryAssignments || []).slice(0, 10),
+        christianLifeAssignments: (sched.christianLifeAssignments || []).slice(0, 10),
+        cbsConductorId: (sched.cbsConductorId || '').slice(0, 128),
+        cbsConductorName: (sched.cbsConductorName || '').slice(0, 120),
+        cbsReaderId: (sched.cbsReaderId || '').slice(0, 128),
+        cbsReaderName: (sched.cbsReaderName || '').slice(0, 120),
+        thursdayDate: (sched.thursdayDate || '').slice(0, 20),
+        salaBNote: (sched.salaBNote ?? '').slice(0, 120),
+        sundayMeeting: {
+          date: (sched.sundayMeeting?.date || '').slice(0, 20),
+          chairman: (sched.sundayMeeting?.chairman || '').slice(0, 120),
+          openingPrayer: (sched.sundayMeeting?.openingPrayer || '').slice(0, 120),
+          speaker: (sched.sundayMeeting?.speaker || '').slice(0, 120),
+          talkTheme: (sched.sundayMeeting?.talkTheme || '').slice(0, 160),
+          watchtowerConductor: (sched.sundayMeeting?.watchtowerConductor || '').slice(0, 120),
+          watchtowerReader: (sched.sundayMeeting?.watchtowerReader || '').slice(0, 120),
+          attendants: (sched.sundayMeeting?.attendants || '').slice(0, 120),
+          micHandlers: (sched.sundayMeeting?.micHandlers || '').slice(0, 120),
+          videoOperator: (sched.sundayMeeting?.videoOperator || '').slice(0, 120),
+          audioOperator: (sched.sundayMeeting?.audioOperator || '').slice(0, 120),
+          zoomAttendant: (sched.sundayMeeting?.zoomAttendant || '').slice(0, 120),
+          closingPrayer: (sched.sundayMeeting?.closingPrayer || '').slice(0, 120),
+        },
+        updatedBy: firebaseUser.uid,
+        createdAt: existingSnap.exists()
+          ? existingSnap.data().createdAt
+          : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (publishNow) {
+        payload.publishedAt = serverTimestamp();
+      }
+
+      if (!existingSnap.exists() || isNew) {
+        batch.set(schedRef, payload);
+      } else {
+        batch.update(schedRef, payload);
+      }
+
+      if (publishNow) {
+        const meetingDate = currentWorkbook?.startDate || sched.weekId;
+        const assignmentsToLog: {
+          pid: string;
+          pname: string;
+          section: AssignmentHistoryItem['section'];
+          partTitle: string;
+          roleInPart: AssignmentHistoryItem['roleInPart'];
+          room: 'Principal' | 'Sala B';
+        }[] = [];
+
+        if (sched.chairmanId) {
+          assignmentsToLog.push({
+            pid: sched.chairmanId,
+            pname: sched.chairmanName,
+            section: 'presidencia',
+            partTitle: 'Presidente da Reunião',
+            roleInPart: 'presidente',
+            room: 'Principal',
+          });
+        }
+        if (sched.openingPrayerId) {
+          assignmentsToLog.push({
+            pid: sched.openingPrayerId,
+            pname: sched.openingPrayerName,
+            section: 'presidencia',
+            partTitle: 'Oração Inicial',
+            roleInPart: 'oracao',
+            room: 'Principal',
+          });
+        }
+        if (sched.closingPrayerId) {
+          assignmentsToLog.push({
+            pid: sched.closingPrayerId,
+            pname: sched.closingPrayerName,
+            section: 'presidencia',
+            partTitle: 'Oração Final',
+            roleInPart: 'oracao',
+            room: 'Principal',
+          });
+        }
+        sched.treasuresAssignments.forEach((a) => {
+          if (a.participantId) {
+            assignmentsToLog.push({
+              pid: a.participantId,
+              pname: a.participantName,
+              section: 'tesouros',
+              partTitle: a.partTitle,
+              roleInPart: 'titular',
+              room: 'Principal',
+            });
+          }
+        });
+        sched.ministryAssignments.forEach((a) => {
+          if (a.studentId) {
+            assignmentsToLog.push({
+              pid: a.studentId,
+              pname: a.studentName,
+              section: 'ministerio',
+              partTitle: a.partTitle,
+              roleInPart: 'titular',
+              room: a.room,
+            });
+          }
+          if (a.assistantId) {
+            assignmentsToLog.push({
+              pid: a.assistantId,
+              pname: a.assistantName,
+              section: 'ministerio',
+              partTitle: a.partTitle,
+              roleInPart: 'ajudante',
+              room: a.room,
+            });
+          }
+        });
+        sched.christianLifeAssignments.forEach((a) => {
+          if (a.participantId) {
+            assignmentsToLog.push({
+              pid: a.participantId,
+              pname: a.participantName,
+              section: 'vida_crista',
+              partTitle: a.partTitle,
+              roleInPart: 'titular',
+              room: 'Principal',
+            });
+          }
+        });
+        if (sched.cbsConductorId) {
+          assignmentsToLog.push({
+            pid: sched.cbsConductorId,
+            pname: sched.cbsConductorName,
+            section: 'vida_crista',
+            partTitle: 'Estudo Bíblico de Congregação',
+            roleInPart: 'dirigente',
+            room: 'Principal',
+          });
+        }
+        if (sched.cbsReaderId) {
+          assignmentsToLog.push({
+            pid: sched.cbsReaderId,
+            pname: sched.cbsReaderName,
+            section: 'vida_crista',
+            partTitle: 'Estudo Bíblico de Congregação',
+            roleInPart: 'leitor',
+            room: 'Principal',
+          });
+        }
+
+        const updatedParticipantIds = new Set<string>();
+        const notifNonce = Date.now();
+        assignmentsToLog.forEach((entry, idx) => {
+          const person = participants.find((p) => p.id === entry.pid);
+          if (!person) return;
+
+          const safePartTitle = (entry.partTitle?.trim() || 'Designação').slice(0, 180);
+          const histId = `${safeWeekId}_${entry.pid}_${idx}`;
+          batch.set(doc(db, 'assignmentHistory', histId), {
+            participantId: person.id,
+            participantName: person.name.slice(0, 120),
+            participantCategory: person.category,
+            weekId: safeWeekId,
+            weekLabel: safeLabel,
+            meetingDate: (meetingDate || safeWeekId).slice(0, 20),
+            section: entry.section,
+            partTitle: safePartTitle,
+            roleInPart: entry.roleInPart,
+            room: entry.room,
+            createdAt: serverTimestamp(),
+          });
+
+          if (!updatedParticipantIds.has(person.id)) {
+            updatedParticipantIds.add(person.id);
+            batch.update(doc(db, 'participants', person.id), {
+              lastAssignedAt: (meetingDate || safeWeekId).slice(0, 40),
+              lastAssignedPart: safePartTitle.slice(0, 140),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (person.linkedUserId) {
+            const notifId = `${safeWeekId}_${notifNonce}_${idx}`;
+            batch.set(
+              doc(db, 'users', person.linkedUserId, 'notifications', notifId),
+              {
+                uid: person.linkedUserId,
+                title: `Nova designação: ${safePartTitle}`.slice(0, 160),
+                message: `Você foi designado(a) para "${safePartTitle}" na semana ${safeLabel} (Sala ${entry.room}).`.slice(0, 600),
+                weekId: safeWeekId,
+                partTitle: safePartTitle.slice(0, 160),
+                read: false,
+                createdAt: serverTimestamp(),
+              }
+            );
+          }
+        });
+      }
+
+      await batch.commit();
+      showToast(
+        publishNow
+          ? 'Escala publicada, histórico atualizado e irmãos notificados.'
+          : sched.status === 'publicada'
+          ? 'Escala atualizada.'
+          : 'Rascunho da escala salvo.'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `schedules/${sched.weekId}`);
+    }
+  };
+
+  const handleDeleteSchedule = async (weekId: string) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      await deleteDoc(doc(db, 'schedules', weekId));
+      showToast('Escala removida.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `schedules/${weekId}`);
+    }
+  };
+
+  const handleSaveNote = async (payload: {
+    weekId: string;
+    partKey: string;
+    partTitle: string;
+    content: string;
+    scriptures: string;
+  }) => {
+    if (!firebaseUser) return;
+    const noteId = `${payload.weekId}__${payload.partKey}`;
+    const ref = doc(db, 'users', firebaseUser.uid, 'notes', noteId);
+    try {
+      await setDoc(ref, {
+        uid: firebaseUser.uid,
+        weekId: payload.weekId,
+        partKey: payload.partKey,
+        partTitle: payload.partTitle.slice(0, 180),
+        content: payload.content.slice(0, 8000),
+        scriptures: payload.scriptures.slice(0, 400),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Anotações pessoais salvas com privacidade.');
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `users/${firebaseUser.uid}/notes/${noteId}`
+      );
+    }
+  };
+
+  const handleMarkNotificationRead = async (id: string) => {
+    if (!firebaseUser) return;
+    try {
+      await updateDoc(doc(db, 'users', firebaseUser.uid, 'notifications', id), {
+        read: true,
+      });
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `users/${firebaseUser.uid}/notifications/${id}`
+      );
+    }
+  };
+
+  const loadParticipantPhone = async (participantId: string): Promise<string> => {
+    if (!firebaseUser || !isElder || !participantId) return '';
+    if (Object.prototype.hasOwnProperty.call(participantPhones, participantId)) {
+      return participantPhones[participantId];
+    }
+    try {
+      const ref = doc(db, 'participants', participantId, 'private', 'info');
+      const snap = await getDoc(ref);
+      const phone = snap.exists() ? String(snap.data()?.phone || '') : '';
+      setParticipantPhones((prev) => ({ ...prev, [participantId]: phone }));
+      return phone;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `participants/${participantId}/private/info`);
+      return '';
+    }
+  };
+
+  const saveParticipantPhone = async (
+    participantId: string,
+    phone: string,
+    silent = false
+  ): Promise<void> => {
+    if (!firebaseUser || !isElder || !participantId) return;
+    const safePhone = phone.trim().slice(0, 40);
+    const ref = doc(db, 'participants', participantId, 'private', 'info');
+    try {
+      const existingSnap = await getDoc(ref);
+      const existingNotes = existingSnap.exists() ? existingSnap.data()?.notes : undefined;
+      const privatePayload: Record<string, unknown> = {
+        phone: safePhone,
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof existingNotes === 'string') {
+        privatePayload.notes = existingNotes.slice(0, 1000);
+      }
+      await setDoc(ref, privatePayload);
+      setParticipantPhones((prev) => ({ ...prev, [participantId]: safePhone }));
+      if (!silent) {
+        showToast('WhatsApp do participante salvo com segurança.');
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `participants/${participantId}/private/info`);
+    }
+  };
+
+  const handleSaveParticipant = async (payload: {
+    id?: string;
+    name: string;
+    category: ParticipantCategory;
+    active: boolean;
+    allowedParts: AllowedPartKey[];
+    linkedUserId?: string;
+    phone?: string;
+  }) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      let targetId = payload.id;
+      if (payload.id) {
+        const ref = doc(db, 'participants', payload.id);
+        const snap = await getDoc(ref);
+        const existingData = snap.data();
+        const updatePayload: Record<string, unknown> = {
+          name: payload.name,
+          category: payload.category,
+          active: payload.active,
+          allowedParts: payload.allowedParts,
+          createdAt: existingData?.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (payload.linkedUserId) {
+          updatePayload.linkedUserId = payload.linkedUserId;
+        }
+        await updateDoc(ref, updatePayload);
+        showToast('Dados do participante atualizados.');
+      } else {
+        const createdRef = await addDoc(collection(db, 'participants'), {
+          name: payload.name,
+          category: payload.category,
+          active: payload.active,
+          allowedParts: payload.allowedParts,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        targetId = createdRef.id;
+        showToast('Novo participante cadastrado.');
+      }
+      if (targetId && payload.phone !== undefined) {
+        const trimmedPhone = payload.phone.trim();
+        if (trimmedPhone || Object.prototype.hasOwnProperty.call(participantPhones, targetId)) {
+          await saveParticipantPhone(targetId, trimmedPhone, true);
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'participants');
+    }
+  };
+
+  const handleSyncOfficialRoster = async (silent = false) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const normalize = (s: string) => s.trim().toLowerCase();
+      const elderAllowed: AllowedPartKey[] = [
+        'presidente',
+        'oracao',
+        'tesouros',
+        'joias',
+        'vida_crista',
+        'estudo_dirigente',
+        'estudo_leitor',
+      ];
+      const servantAllowed: AllowedPartKey[] = [
+        'oracao',
+        'tesouros',
+        'joias',
+        'vida_crista',
+        'estudo_leitor',
+      ];
+      const publisherAllowed: AllowedPartKey[] = ['leitura', 'ministerio'];
+
+      const officialEntries: {
+        name: string;
+        category: ParticipantCategory;
+        allowedParts: AllowedPartKey[];
+      }[] = [
+        ...OFFICIAL_ELDERS.map((name) => ({
+          name,
+          category: 'anciao' as const,
+          allowedParts: elderAllowed,
+        })),
+        ...OFFICIAL_MINISTERIAL_SERVANTS.map((name) => ({
+          name,
+          category: 'servo_ministerial' as const,
+          allowedParts: servantAllowed,
+        })),
+        ...OFFICIAL_PUBLISHERS.map((name) => ({
+          name,
+          category: 'estudante' as const,
+          allowedParts: publisherAllowed,
+        })),
+      ];
+
+      let currentBatch = writeBatch(db);
+      let opCount = 0;
+      const batches = [currentBatch];
+
+      const pushOp = (fn: (b: ReturnType<typeof writeBatch>) => void) => {
+        if (opCount >= 400) {
+          currentBatch = writeBatch(db);
+          batches.push(currentBatch);
+          opCount = 0;
+        }
+        fn(currentBatch);
+        opCount += 1;
+      };
+
+      const keptIds = new Set<string>();
+      for (const entry of officialEntries) {
+        const existing = participants.find(
+          (p) => normalize(p.name) === normalize(entry.name)
+        );
+        if (!existing) {
+          const ref = doc(collection(db, 'participants'));
+          pushOp((b) =>
+            b.set(ref, {
+              name: entry.name,
+              category: entry.category,
+              active: true,
+              allowedParts: entry.allowedParts,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        } else {
+          keptIds.add(existing.id);
+          if (
+            existing.category !== entry.category ||
+            !existing.active ||
+            existing.name !== entry.name
+          ) {
+            const ref = doc(db, 'participants', existing.id);
+            pushOp((b) =>
+              b.update(ref, {
+                name: entry.name,
+                category: entry.category,
+                active: true,
+                allowedParts: entry.allowedParts,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+        }
+      }
+
+      const officialNameSet = new Set(officialEntries.map((e) => normalize(e.name)));
+      const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
+      const seenNormalized = new Set<string>();
+      for (const p of participants) {
+        const norm = normalize(p.name);
+        const isPlaceholder = placeholderSet.has(norm) && !officialNameSet.has(norm);
+        const isDuplicateOfficial =
+          officialNameSet.has(norm) && !keptIds.has(p.id);
+        const isDuplicateCustom =
+          !officialNameSet.has(norm) && seenNormalized.has(norm);
+        seenNormalized.add(norm);
+        if (isPlaceholder || isDuplicateOfficial || isDuplicateCustom) {
+          const ref = doc(db, 'participants', p.id);
+          pushOp((b) => b.delete(ref));
+        }
+      }
+
+      for (const b of batches) {
+        await b.commit();
+      }
+
+      if (!silent) {
+        showToast('Diretório oficial (102 irmãos) sincronizado com sucesso.');
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'participants');
+    }
+  };
+
+  // Auto-populate the 102 official congregation members for Elders if empty or outdated
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isElder || !participantsLoaded) return;
+    if (autoSyncedRef.current) return;
+    const normalize = (s: string) => s.trim().toLowerCase();
+    const existingSet = new Set(participants.map((p) => normalize(p.name)));
+    const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
+    const hasPlaceholders = participants.some((p) => placeholderSet.has(normalize(p.name)));
+    const officialMissing = [
+      ...OFFICIAL_ELDERS,
+      ...OFFICIAL_MINISTERIAL_SERVANTS,
+      ...OFFICIAL_PUBLISHERS,
+    ].some((name) => !existingSet.has(normalize(name)));
+    if (participants.length === 0 || hasPlaceholders || officialMissing) {
+      autoSyncedRef.current = true;
+      void handleSyncOfficialRoster(true);
+    }
+  }, [authReady, firebaseUser, isElder, participantsLoaded, participants]);
+
+  // Clean accidental text from part titles/references if present in Firestore
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isElder || weeks.length === 0) return;
+    if (cleanedBibleReadingTitleRef.current) return;
+    const isDirtyBibleTitle = (t?: string) =>
+      typeof t === 'string' && /leitura da b[ií]blia.*pedro\s*lucas/i.test(t);
+    const isDirtyElderlyText = (t?: string) =>
+      typeof t === 'string' && /apoio amoroso aos irm[ãa]os idosos/i.test(t);
+
+    const hasDirtyParts = (parts?: { title: string; reference: string }[]) =>
+      Boolean(
+        parts?.some(
+          (p) =>
+            isDirtyBibleTitle(p.title) ||
+            isDirtyElderlyText(p.title) ||
+            isDirtyElderlyText(p.reference)
+        )
+      );
+
+    const dirtyWeeks = weeks.filter(
+      (w) =>
+        hasDirtyParts(w.treasuresParts) ||
+        hasDirtyParts(w.ministryParts) ||
+        hasDirtyParts(w.christianLifeParts)
+    );
+    const dirtySchedules = schedules.filter(
+      (s) =>
+        s.treasuresAssignments?.some(
+          (a) => isDirtyBibleTitle(a.partTitle) || isDirtyElderlyText(a.partTitle)
+        ) ||
+        s.ministryAssignments?.some((a) => isDirtyElderlyText(a.partTitle)) ||
+        s.christianLifeAssignments?.some((a) => isDirtyElderlyText(a.partTitle))
+    );
+    if (dirtyWeeks.length === 0 && dirtySchedules.length === 0) return;
+
+    cleanedBibleReadingTitleRef.current = true;
+    const cleanPart = (p: WeekWorkbook['treasuresParts'][number]) => ({
+      ...p,
+      title: isDirtyBibleTitle(p.title)
+        ? 'Leitura da Bíblia'
+        : isDirtyElderlyText(p.title)
+        ? ''
+        : p.title,
+      reference: isDirtyElderlyText(p.reference) ? '' : p.reference,
+    });
+
+    void (async () => {
+      for (const wb of dirtyWeeks) {
+        await handleSaveWorkbook(
+          {
+            ...wb,
+            treasuresParts: (wb.treasuresParts || []).map(cleanPart),
+            ministryParts: (wb.ministryParts || []).map(cleanPart),
+            christianLifeParts: (wb.christianLifeParts || []).map(cleanPart),
+          },
+          false
+        );
+      }
+      for (const sched of dirtySchedules) {
+        await handleSaveSchedule(
+          {
+            ...sched,
+            treasuresAssignments: (sched.treasuresAssignments || []).map((a, idx) => ({
+              ...a,
+              partTitle: isDirtyBibleTitle(a.partTitle)
+                ? 'Leitura da Bíblia'
+                : isDirtyElderlyText(a.partTitle)
+                ? `Parte ${idx + 1}`
+                : a.partTitle,
+            })),
+            ministryAssignments: (sched.ministryAssignments || []).map((a, idx) => ({
+              ...a,
+              partTitle: isDirtyElderlyText(a.partTitle) ? `Parte ${idx + 4}` : a.partTitle,
+            })),
+            christianLifeAssignments: (sched.christianLifeAssignments || []).map((a, idx) => ({
+              ...a,
+              partTitle: isDirtyElderlyText(a.partTitle) ? `Parte ${idx + 7}` : a.partTitle,
+            })),
+          },
+          false,
+          false
+        );
+      }
+    })();
+  }, [authReady, firebaseUser, isElder, weeks, schedules]);
+
+  const handleDuplicateNextWeek = async (sourceWorkbook: WeekWorkbook) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const sourceSchedule = schedules.find((s) => s.weekId === sourceWorkbook.weekId);
+      const { workbook: nextWb, schedule: nextSched } = duplicateWeekForNextWeek(
+        sourceWorkbook,
+        sourceSchedule,
+        weeks.map((w) => w.weekId),
+        weeks.map((w) => w.startDate),
+        firebaseUser.uid
+      );
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'weeks', nextWb.weekId), {
+        ...nextWb,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'schedules', nextSched.weekId), {
+        ...nextSched,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setSelectedWeekId(nextWb.weekId);
+      showToast(`Semana ${nextWb.weekLabel} duplicada com conteúdo e designações.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'weeks');
+    }
+  };
+
+  const handleDeleteWeek = async (weekId: string) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'weeks', weekId));
+      batch.delete(doc(db, 'schedules', weekId));
+      await batch.commit();
+      if (selectedWeekId === weekId) {
+        setSelectedWeekId(null);
+      }
+      showToast('Semana removida do histórico.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `weeks/${weekId}`);
+    }
+  };
+
+  const handleApproveRegistration = async (
+    req: RegistrationRequest,
+    participantId: string,
+    grantElder: boolean
+  ) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const batch = writeBatch(db);
+      const userRef = doc(db, 'users', req.uid);
+      const userSnap = await getDoc(userRef);
+
+      if (userSnap.exists()) {
+        const uData = userSnap.data() as UserProfile;
+        const nextRole: UserRole = grantElder
+          ? 'anciao'
+          : participantId
+          ? participants.find((p) => p.id === participantId)?.category || req.requestedCategory
+          : req.requestedCategory;
+
+        const userUpdate: Record<string, unknown> = {
+          uid: uData.uid,
+          displayName: uData.displayName,
+          role: nextRole,
+          fontScale: uData.fontScale,
+          theme: uData.theme,
+          createdAt: uData.createdAt,
+          updatedAt: serverTimestamp(),
+        };
+        if (participantId) {
+          userUpdate.participantId = participantId;
+        }
+        batch.update(userRef, userUpdate);
+      }
+
+      if (participantId) {
+        batch.update(doc(db, 'participants', participantId), {
+          linkedUserId: req.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (grantElder) {
+        batch.set(doc(db, 'elders', req.uid), {
+          uid: req.uid,
+          displayName: req.displayName,
+          grantedBy: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      batch.update(doc(db, 'registrationRequests', req.uid), {
+        status: 'aprovado',
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      showToast(`${req.displayName} vinculado(a) com sucesso.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `registrationRequests/${req.uid}`);
+    }
+  };
+
+  const handleSaveCircuitVisit = async (
+    payload: CircuitVisitSavePayload
+  ): Promise<CircuitVisitReport | void> => {
+    if (!firebaseUser || !isElder) return;
+    const safeVisitId = payload.visitId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+    const safeVisitDate = (payload.visitDate || '').trim().slice(0, 20);
+    const safePeriod = (payload.periodLabel.trim().length >= 3
+      ? payload.periodLabel.trim()
+      : 'Visita Registrada'
+    ).slice(0, 60);
+    const safeCongregation = (payload.congregationName.trim().length >= 2
+      ? payload.congregationName.trim()
+      : 'Congregação José dos Reis'
+    ).slice(0, 140);
+
+    const clampStat = (val?: number): number | undefined => {
+      if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return undefined;
+      return Math.min(50000, Math.round(val * 100) / 100);
+    };
+
+    const ref = doc(db, 'circuitVisits', safeVisitId);
+    try {
+      const existingSnap = await getDoc(ref);
+      const docBody: Record<string, unknown> = {
+        visitId: safeVisitId,
+        visitDate: safeVisitDate,
+        periodLabel: safePeriod,
+        circuitOverseerName: (payload.circuitOverseerName || '').trim().slice(0, 120),
+        congregationName: safeCongregation,
+        generalNotes: (payload.generalNotes || '').trim().slice(0, 4000),
+        positivePoints: (payload.positivePoints || '').trim().slice(0, 4000),
+        suggestionsReceived: (payload.suggestionsReceived || '').trim().slice(0, 4000),
+        followUpsNeeded: (payload.followUpsNeeded || '').trim().slice(0, 4000),
+        createdBy: existingSnap.exists()
+          ? String(existingSnap.data().createdBy || firebaseUser.uid)
+          : firebaseUser.uid,
+        updatedBy: firebaseUser.uid,
+        createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const optStats: [string, number | undefined][] = [
+        ['midweekAttendance', clampStat(payload.midweekAttendance)],
+        ['weekendAttendance', clampStat(payload.weekendAttendance)],
+        ['avgPublishers', clampStat(payload.avgPublishers)],
+        ['avgRegularPioneers', clampStat(payload.avgRegularPioneers)],
+        ['avgAuxiliaryPioneers', clampStat(payload.avgAuxiliaryPioneers)],
+        ['totalPublishers', clampStat(payload.totalPublishers)],
+        ['totalRegularPioneers', clampStat(payload.totalRegularPioneers)],
+        ['totalAuxiliaryPioneers', clampStat(payload.totalAuxiliaryPioneers)],
+      ];
+      for (const [key, val] of optStats) {
+        if (val !== undefined) {
+          docBody[key] = val;
+        }
+      }
+
+      await setDoc(ref, docBody);
+      showToast(
+        existingSnap.exists()
+          ? `Visita "${safePeriod}" atualizada no histórico.`
+          : `Visita "${safePeriod}" salva no histórico.`
+      );
+
+      return {
+        visitId: safeVisitId,
+        visitDate: safeVisitDate,
+        periodLabel: safePeriod,
+        circuitOverseerName: String(docBody.circuitOverseerName),
+        congregationName: safeCongregation,
+        generalNotes: String(docBody.generalNotes),
+        midweekAttendance: docBody.midweekAttendance as number | undefined,
+        weekendAttendance: docBody.weekendAttendance as number | undefined,
+        avgPublishers: docBody.avgPublishers as number | undefined,
+        avgRegularPioneers: docBody.avgRegularPioneers as number | undefined,
+        avgAuxiliaryPioneers: docBody.avgAuxiliaryPioneers as number | undefined,
+        totalPublishers: docBody.totalPublishers as number | undefined,
+        totalRegularPioneers: docBody.totalRegularPioneers as number | undefined,
+        totalAuxiliaryPioneers: docBody.totalAuxiliaryPioneers as number | undefined,
+        positivePoints: String(docBody.positivePoints),
+        suggestionsReceived: String(docBody.suggestionsReceived),
+        followUpsNeeded: String(docBody.followUpsNeeded),
+        createdBy: String(docBody.createdBy),
+        updatedBy: firebaseUser.uid,
+      };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `circuitVisits/${safeVisitId}`);
+    }
+  };
+
+  const handleDeleteCircuitVisit = async (visitId: string) => {
+    if (!firebaseUser || !isElder || !visitId) return;
+    try {
+      await deleteDoc(doc(db, 'circuitVisits', visitId));
+      showToast('Registro de visita removido do histórico.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `circuitVisits/${visitId}`);
+    }
+  };
+
+  const handleSaveServiceReport = async (payload: Omit<ServiceReport, 'id'>) => {
+    if (!firebaseUser) return;
+    const safeName = payload.publisherName.trim().slice(0, 120);
+    if (safeName.length < 2) {
+      showToast('Informe o nome completo do publicador (mínimo 2 caracteres).');
+      return;
+    }
+    try {
+      await addDoc(collection(db, 'serviceReports'), {
+        uid: firebaseUser.uid,
+        publisherName: safeName,
+        month: payload.month.trim().slice(0, 20),
+        participated: Boolean(payload.participated),
+        hours: Math.max(0, Math.min(500, Number(payload.hours) || 0)),
+        bibleStudies: Math.max(0, Math.min(200, Number(payload.bibleStudies) || 0)),
+        isAuxiliaryPioneer: Boolean(payload.isAuxiliaryPioneer),
+        observations: (payload.observations || '').trim().slice(0, 1000),
+        status: payload.status === 'duplicado' ? 'duplicado' : 'unico',
+        createdAt: serverTimestamp(),
+      });
+      showToast('Relatório de serviço salvo.');
+    } catch (err) {
+      console.error('Erro ao salvar relatório:', err);
+      handleFirestoreError(err, OperationType.CREATE, 'serviceReports');
+    }
+  };
+
+  const handleDeleteServiceReport = async (id: string) => {
+    if (!firebaseUser || !id) return;
+    try {
+      await deleteDoc(doc(db, 'serviceReports', id));
+      showToast('Relatório excluído.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `serviceReports/${id}`);
+    }
+  };
+
+  const handleSaveSpeakerAssignment = async (payload: Omit<SpeakerAssignment, 'id'>) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      await addDoc(collection(db, 'speakerAssignments'), {
+        date: payload.date.trim().slice(0, 20),
+        month: payload.month.trim().slice(0, 40),
+        congregation: payload.congregation.trim().slice(0, 120),
+        speakerName: payload.speakerName.trim().slice(0, 120),
+        themeNumber: Math.max(0, Math.min(500, Number(payload.themeNumber) || 1)),
+        themeText: payload.themeText.trim().slice(0, 200),
+        invitedCongregation: payload.invitedCongregation.trim().slice(0, 120),
+        updatedBy: firebaseUser.uid,
+        createdAt: serverTimestamp(),
+      });
+      showToast('Designação de orador salva.');
+    } catch (err) {
+      console.error('Erro ao salvar orador:', err);
+      handleFirestoreError(err, OperationType.CREATE, 'speakerAssignments');
+    }
+  };
+
+  const handleDeleteSpeakerAssignment = async (id: string) => {
+    if (!firebaseUser || !isElder || !id) return;
+    try {
+      await deleteDoc(doc(db, 'speakerAssignments', id));
+      showToast('Designação de orador excluída.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `speakerAssignments/${id}`);
+    }
+  };
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const nextFontScale = (): FontScale => {
+    if (fontScale === 'normal') return 'large';
+    if (fontScale === 'large') return 'xlarge';
+    return 'normal';
+  };
+
+  if (!authReady) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center">
+        <RiverBackground intense />
+        <div className="relative z-10 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-6 py-5 border border-slate-200 dark:border-slate-800 shadow-lg text-center">
+          <p className="text-base font-semibold text-slate-900 dark:text-white">
+            Congregação José dos Reis
+          </p>
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+            Carregando Apostila Vida e Ministério...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return (
+      <div className="relative min-h-screen">
+        <RiverBackground intense />
+        <WelcomeScreen
+          theme={theme}
+          fontScale={fontScale}
+          isSigningIn={isSigningIn}
+          authError={authError}
+          onToggleTheme={handleToggleTheme}
+          onChangeFontScale={handleChangeFontScale}
+          onSignIn={handleSignIn}
+          onCreateAccount={handleCreateAccount}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="relative min-h-screen flex flex-col text-[#0b2540] selection:bg-[#0e6ba8]/15 selection:text-[#0b4f8a]">
+    <div className="relative min-h-screen flex flex-col">
       <RiverBackground />
 
-      {/* Popup inicial central */}
-      <WelcomeModal
-        isOpen={showWelcomePopup}
-        onEnter={() => setShowWelcomePopup(false)}
-      />
-
-      {/* Menu superior */}
-      <header className="sticky top-0 z-30 border-b border-white/70 bg-white/75 backdrop-blur-xl">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          <a
-            href="#inicio"
-            onClick={handleCloseMobileMenu}
-            className="font-display text-base sm:text-lg font-bold tracking-tight text-[#0b4f8a] whitespace-nowrap shrink-0 flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9932c] rounded-lg"
+      {/* Desktop 3-Zone Top Bar (lg+) / Compact Mobile Top Bar (< lg) */}
+      <header className="sticky top-0 z-30 h-[52px] lg:h-[64px] bg-white/88 dark:bg-slate-900/88 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Title (single line) */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('inicio')}
+            className="text-base lg:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span aria-hidden="true">📖</span>
-            <span>Portal José dos Reis</span>
-          </a>
+            Congregação José dos Reis
+          </button>
 
-          <nav
-            aria-label="Navegação principal"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-700"
-          >
-            <a
-              href="#inicio"
-              className="whitespace-nowrap shrink-0 py-1 hover:text-[#0b4f8a] border-b-2 border-transparent hover:border-[#c9932c] transition-colors inline-flex items-center gap-1.5"
-            >
-              <span aria-hidden="true">🏠</span>
-              <span>Início</span>
-            </a>
-            <a
-              href={WORKBOOK_SYSTEM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="whitespace-nowrap shrink-0 py-1 hover:text-[#0b4f8a] border-b-2 border-transparent hover:border-[#c9932c] transition-colors inline-flex items-center gap-1.5"
-            >
-              <span aria-hidden="true">📚</span>
-              <span>Apostila</span>
-            </a>
-            <a
-              href={REPORT_SYSTEM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="whitespace-nowrap shrink-0 py-1 hover:text-[#0b4f8a] border-b-2 border-transparent hover:border-[#c9932c] transition-colors inline-flex items-center gap-1.5"
-            >
-              <span aria-hidden="true">📊</span>
-              <span>Relatório</span>
-            </a>
-            <a
-              href="#sobre"
-              className="whitespace-nowrap shrink-0 py-1 hover:text-[#0b4f8a] border-b-2 border-transparent hover:border-[#c9932c] transition-colors inline-flex items-center gap-1.5"
-            >
-              <span aria-hidden="true">ℹ️</span>
-              <span>Sobre</span>
-            </a>
+          {/* Zone 2 (Desktop): Clean Nav Links */}
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium">
+            {(
+              [
+                { id: 'inicio', label: 'Início' },
+                { id: 'apostila', label: 'Apostila' },
+                { id: 'escala', label: 'Escala' },
+                { id: 'relatorios', label: 'Relatórios' },
+                { id: 'oradores', label: 'Oradores' },
+                {
+                  id: 'mais',
+                  label: unreadCount > 0 ? `Mais (${unreadCount})` : 'Mais',
+                },
+              ] as { id: AppTab; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === item.id
+                    ? 'border-[#0e6ba8] text-[#0e6ba8] dark:border-[#3898d4] dark:text-[#58b4ec] font-semibold'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <a
-              href="#sistemas"
-              className="hidden md:inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-xl bg-[#0b4f8a] hover:bg-[#094173] text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9932c]"
+          {/* Zone 3: Single Primary Action on Desktop / Quick Accessibility Pair on Mobile */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleChangeFontScale(nextFontScale())}
+              aria-label="Aumentar ou diminuir letra"
+              className="lg:hidden min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              Acessar Sistemas
-            </a>
+              <Type className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleTheme}
+              aria-label="Alternar tema claro ou escuro"
+              className="lg:hidden min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-5 h-5 text-amber-400" />
+              ) : (
+                <Moon className="w-5 h-5 text-[#0e6ba8]" />
+              )}
+            </button>
 
             <button
               type="button"
-              aria-label={mobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
-              aria-expanded={mobileMenuOpen}
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="md:hidden min-h-[44px] min-w-[44px] rounded-xl bg-white/80 border border-[#0b4f8a]/15 text-[#0b4f8a] flex items-center justify-center cursor-pointer"
+              onClick={() => {
+                if (isElder) {
+                  setTriggerCreateBlank(true);
+                  setActiveTab('apostila');
+                } else {
+                  handleToggleTheme();
+                }
+              }}
+              className="hidden lg:flex min-h-[40px] px-4 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              {isElder ? 'Nova Semana' : theme === 'dark' ? 'Modo Claro' : 'Modo Escuro'}
             </button>
           </div>
         </div>
-
-        {/* Menu mobile expansível */}
-        {mobileMenuOpen && (
-          <nav
-            aria-label="Menu móvel"
-            className="md:hidden border-t border-[#0b4f8a]/10 bg-white/95 backdrop-blur-xl px-4 py-3 space-y-1.5"
-          >
-            <a
-              href="#inicio"
-              onClick={handleCloseMobileMenu}
-              className="min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-800 hover:bg-[#0b4f8a]/5"
-            >
-              <span aria-hidden="true">🏠</span>
-              <span>Início</span>
-            </a>
-            <a
-              href={WORKBOOK_SYSTEM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleCloseMobileMenu}
-              className="min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-800 hover:bg-[#0b4f8a]/5"
-            >
-              <span aria-hidden="true">📚</span>
-              <span>Apostila</span>
-            </a>
-            <a
-              href={REPORT_SYSTEM_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleCloseMobileMenu}
-              className="min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-800 hover:bg-[#0b4f8a]/5"
-            >
-              <span aria-hidden="true">📊</span>
-              <span>Relatório</span>
-            </a>
-            <a
-              href="#sobre"
-              onClick={handleCloseMobileMenu}
-              className="min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-800 hover:bg-[#0b4f8a]/5"
-            >
-              <span aria-hidden="true">ℹ️</span>
-              <span>Sobre</span>
-            </a>
-          </nav>
-        )}
       </header>
 
-      {/* Conteúdo principal */}
-      <main className="relative z-10 flex-1">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-10 sm:py-16 space-y-12 sm:space-y-16">
-          {/* Cabeçalho Hero */}
-          <section
-            id="inicio"
-            className="animate-portal-in text-center max-w-3xl mx-auto space-y-4 scroll-mt-24"
-          >
-            <p className="text-xs sm:text-sm font-semibold tracking-wide text-[#9c6f19]">
-              Portal Congregacional Oficial · Acesso Centralizado
-            </p>
+      {/* Main Content Container */}
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-24 lg:pb-10">
+        {activeTab === 'inicio' && (
+          <HomeView
+            profile={profile}
+            isElder={isElder}
+            weeks={weeks}
+            selectedWeekIndex={selectedWeekIndex}
+            onSelectWeekIndex={handleSelectWeekIndex}
+            workbook={currentWorkbook}
+            schedule={currentSchedule}
+            notifications={notifications}
+            onNavigateTab={setActiveTab}
+            onOpenNoteForPart={(partId, partTitle) => {
+              setActiveNoteTarget({ partId, partTitle });
+              setActiveTab('apostila');
+            }}
+            onSeedInitialData={handleSeedInitialData}
+            onCreateBlankWeek={() => {
+              setTriggerCreateBlank(true);
+              setActiveTab('apostila');
+            }}
+            onDuplicateNextWeek={handleDuplicateNextWeek}
+            participantsCount={participants.filter((p) => p.active).length}
+            isSeeding={isSeeding}
+          />
+        )}
 
-            <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-[#0b2540] [text-wrap:balance] leading-[1.12]">
-              <span aria-hidden="true">📖 </span>
-              Congregação José dos Reis
-            </h1>
+        {activeTab === 'apostila' && (
+          <WorkbookView
+            isElder={isElder}
+            uid={firebaseUser.uid}
+            weeks={weeks}
+            selectedWeekIndex={selectedWeekIndex}
+            onSelectWeekIndex={handleSelectWeekIndex}
+            workbook={currentWorkbook}
+            schedule={currentSchedule}
+            participants={participants}
+            notesMap={notesMap}
+            activeNoteTarget={activeNoteTarget}
+            onSetActiveNoteTarget={setActiveNoteTarget}
+            onSaveNote={handleSaveNote}
+            onSaveWorkbook={handleSaveWorkbook}
+            onSaveSchedule={handleSaveSchedule}
+            onDuplicateNextWeek={handleDuplicateNextWeek}
+            onDeleteWeek={handleDeleteWeek}
+            onSyncOfficialRoster={() => handleSyncOfficialRoster(false)}
+            triggerCreateBlank={triggerCreateBlank}
+            onConsumeCreateBlank={() => setTriggerCreateBlank(false)}
+          />
+        )}
 
-            <p className="text-base sm:text-lg text-slate-600 max-w-2xl mx-auto leading-relaxed">
-              Organização, designações, escalas e acompanhamento ministerial.
-            </p>
-          </section>
+        {activeTab === 'escala' && (
+          <ScheduleView
+            isElder={isElder}
+            uid={firebaseUser.uid}
+            weeks={weeks}
+            selectedWeekIndex={selectedWeekIndex}
+            onSelectWeekIndex={handleSelectWeekIndex}
+            workbook={currentWorkbook}
+            schedule={currentSchedule}
+            schedules={schedules}
+            participants={participants}
+            participantPhones={participantPhones}
+            onLoadParticipantPhone={loadParticipantPhone}
+            onSaveParticipantPhone={(pid, phone) => saveParticipantPhone(pid, phone)}
+            onSaveSchedule={handleSaveSchedule}
+            onDeleteSchedule={handleDeleteSchedule}
+            onDuplicateNextWeek={handleDuplicateNextWeek}
+            onSyncOfficialRoster={() => handleSyncOfficialRoster(false)}
+          />
+        )}
 
-          {/* Dois cartões principais dos sistemas */}
-          <section
-            id="sistemas"
-            aria-label="Sistemas da Congregação"
-            className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-stretch scroll-mt-24"
-          >
-            <SystemCard
-              title="📚 Apostila Vida e Ministério"
-              description="Gerencie escalas, designações, reuniões de meio de semana e reuniões de fim de semana."
-              href={WORKBOOK_SYSTEM_URL}
-              accent="blue"
-              icon={BookOpen}
-              animationClass="animate-portal-in-delay-1"
-            />
+        {activeTab === 'relatorios' && (
+          <ServiceReportsTab
+            isElder={isElder}
+            participants={participants}
+            reports={serviceReports}
+            onSaveReport={handleSaveServiceReport}
+            onDeleteReport={handleDeleteServiceReport}
+          />
+        )}
 
-            <SystemCard
-              title="📊 Relatório Congregação"
-              description="Acompanhe relatórios mensais, indicadores e monitoramento ministerial."
-              href={REPORT_SYSTEM_URL}
-              accent="gold"
-              icon={BarChart3}
-              animationClass="animate-portal-in-delay-2"
-            />
-          </section>
+        {activeTab === 'oradores' && (
+          <OradoresTab
+            isElder={isElder}
+            assignments={speakerAssignments}
+            onSaveAssignment={handleSaveSpeakerAssignment}
+            onDeleteAssignment={handleDeleteSpeakerAssignment}
+          />
+        )}
 
-          {/* Recursos Disponíveis */}
-          <section
-            id="recursos"
-            aria-labelledby="recursos-title"
-            className="animate-portal-in-delay-3 rounded-3xl bg-white/72 backdrop-blur-xl border border-white/85 shadow-[0_18px_45px_-18px_rgba(11,79,138,0.15)] p-6 sm:p-9 scroll-mt-24"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 pb-5 border-b border-[#0b4f8a]/10">
-              <div>
-                <h2
-                  id="recursos-title"
-                  className="font-display text-xl sm:text-2xl font-bold text-[#0b2540]"
-                >
-                  Recursos Disponíveis
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Ferramentas integradas pela central de acesso para toda a rotina congregacional.
-                </p>
-              </div>
-              <span className="text-xs font-medium text-[#9c6f19]">
-                2 sistemas conectados · Acesso rápido
-              </span>
-            </div>
-
-            <ul className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {AVAILABLE_RESOURCES.map((item) => (
-                <li
-                  key={item}
-                  className="flex items-center gap-3 rounded-2xl bg-white/75 border border-[#0b4f8a]/10 px-4 py-3.5 text-sm sm:text-base font-medium text-[#0b2540]"
-                >
-                  <CheckCircle2
-                    className="w-5 h-5 text-[#0e6ba8] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {/* Sobre o Portal */}
-          <section
-            id="sobre"
-            aria-labelledby="sobre-title"
-            className="rounded-3xl bg-white/65 backdrop-blur-xl border border-white/80 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center gap-5 scroll-mt-24"
-          >
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0b4f8a]/12 to-[#c9932c]/20 border border-[#c9932c]/30 flex items-center justify-center shrink-0">
-              <Compass className="w-6 h-6 text-[#0b4f8a]" aria-hidden="true" />
-            </div>
-            <div className="space-y-1.5">
-              <h2
-                id="sobre-title"
-                className="font-display text-lg sm:text-xl font-bold text-[#0b2540]"
-              >
-                Sobre o Portal Congregacional
-              </h2>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-                Esta página centraliza os links oficiais da Congregação José dos Reis para
-                facilitar o acesso diário pelo celular ou computador aos sistemas de{' '}
-                <strong className="font-semibold text-[#0b4f8a]">
-                  Apostila Vida e Ministério
-                </strong>{' '}
-                e{' '}
-                <strong className="font-semibold text-[#0b4f8a]">
-                  Relatório Congregação
-                </strong>
-                .
-              </p>
-            </div>
-          </section>
-        </div>
+        {activeTab === 'mais' && (
+          <ParticipantsAndMoreView
+            profile={profile}
+            isElder={isElder}
+            theme={theme}
+            fontScale={fontScale}
+            onToggleTheme={handleToggleTheme}
+            onChangeFontScale={handleChangeFontScale}
+            participants={participants}
+            participantPhones={participantPhones}
+            onLoadParticipantPhone={loadParticipantPhone}
+            historyItems={historyItems}
+            notifications={notifications}
+            weeks={weeks}
+            registrationRequests={registrationRequests}
+            onMarkNotificationRead={handleMarkNotificationRead}
+            onSaveParticipant={handleSaveParticipant}
+            onApproveRegistration={handleApproveRegistration}
+            onSelectWeekAndOpenWorkbook={(idx) => {
+              handleSelectWeekIndex(idx);
+              setActiveTab('apostila');
+            }}
+            onSyncOfficialRoster={() => handleSyncOfficialRoster(false)}
+            circuitVisits={circuitVisits}
+            onSaveCircuitVisit={handleSaveCircuitVisit}
+            onDeleteCircuitVisit={handleDeleteCircuitVisit}
+            onSignOut={handleSignOut}
+          />
+        )}
       </main>
 
-      {/* Rodapé */}
-      <footer className="relative z-10 border-t border-white/70 bg-white/65 backdrop-blur-xl">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-slate-600">
-          <p className="font-medium text-[#0b2540]">
-            Congregação José dos Reis © 2026
-          </p>
-          <p className="text-xs text-slate-500">
-            Portal Oficial · Acesso Unificado
-          </p>
+      {/* Mobile Fixed Bottom Thumb Navigation (< lg, 64px height) */}
+      <nav
+        aria-label="Navegação principal"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-6 items-center"
+      >
+        {(
+          [
+            { id: 'inicio', label: 'Início', icon: Home },
+            { id: 'apostila', label: 'Apostila', icon: BookOpen },
+            { id: 'escala', label: 'Escala', icon: ClipboardList },
+            { id: 'relatorios', label: 'Relatórios', icon: FileSpreadsheet },
+            { id: 'oradores', label: 'Oradores', icon: Users },
+            {
+              id: 'mais',
+              label: unreadCount > 0 ? `Mais (${unreadCount})` : 'Mais',
+              icon: Menu,
+            },
+          ] as { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[]
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                active
+                  ? 'text-[#0e6ba8] dark:text-[#58b4ec]'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
+                {tab.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Feedback Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-medium shadow-xl whitespace-nowrap"
+        >
+          {toastMessage}
         </div>
-      </footer>
+      )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
   );
 }
