@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, Moon, Sun, Type, X } from 'lucide-react';
+import { BookOpen, FileSpreadsheet, Moon, Sun, Type, X } from 'lucide-react';
 import { FontScale, ThemeMode, UserRole } from '../types';
+import { PortalSelectorModal } from './PortalSelectorModal';
 
 interface WelcomeScreenProps {
   theme: ThemeMode;
@@ -10,6 +11,7 @@ interface WelcomeScreenProps {
   onToggleTheme: () => void;
   onChangeFontScale: (scale: FontScale) => void;
   onSignIn: () => void;
+  onSignInForReports?: () => void;
   onCreateAccount: (payload: { displayName: string; requestedCategory: UserRole }) => void;
 }
 
@@ -21,12 +23,29 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onToggleTheme,
   onChangeFontScale,
   onSignIn,
+  onSignInForReports,
   onCreateAccount,
 }) => {
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showPortalModal, setShowPortalModal] = useState(() => {
+    try {
+      return sessionStorage.getItem('jvm_portal_selector_seen') !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [displayName, setDisplayName] = useState('');
   const [requestedCategory, setRequestedCategory] = useState<UserRole>('estudante');
   const [formError, setFormError] = useState('');
+
+  const dismissPortalModal = () => {
+    try {
+      sessionStorage.setItem('jvm_portal_selector_seen', '1');
+    } catch {
+      // Ignore storage errors
+    }
+    setShowPortalModal(false);
+  };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,6 +166,16 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             >
               Criar Conta
             </button>
+
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => setShowPortalModal(true)}
+              className="w-full min-h-[48px] px-6 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>Escolher entre Apostila ou Relatório</span>
+            </button>
           </div>
 
           <div className="mt-5 space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -256,6 +285,30 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           </div>
         </div>
       )}
+
+      <PortalSelectorModal
+        isOpen={showPortalModal}
+        mode="guest"
+        isSigningIn={isSigningIn}
+        onClose={dismissPortalModal}
+        onSelectApostila={() => {
+          dismissPortalModal();
+          onSignIn();
+        }}
+        onCreateAccount={() => {
+          dismissPortalModal();
+          setShowCreateModal(true);
+        }}
+        onSelectRelatoriosApp={() => {
+          dismissPortalModal();
+          if (onSignInForReports) {
+            onSignInForReports();
+          } else {
+            onSignIn();
+          }
+        }}
+        onOpenExternalPortal={dismissPortalModal}
+      />
     </div>
   );
 };

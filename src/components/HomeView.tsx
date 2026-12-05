@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardList,
   Copy,
+  FileSpreadsheet,
   NotebookPen,
   Sparkles,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ interface HomeViewProps {
   onSeedInitialData: () => Promise<void>;
   onCreateBlankWeek: () => void;
   onDuplicateNextWeek?: (workbook: WeekWorkbook) => Promise<void>;
+  onOpenPortalSelector?: () => void;
   participantsCount?: number;
   isSeeding: boolean;
 }
@@ -58,6 +60,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSeedInitialData,
   onCreateBlankWeek,
   onDuplicateNextWeek,
+  onOpenPortalSelector,
   participantsCount = 0,
   isSeeding,
 }) => {
@@ -143,18 +146,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </h1>
           </div>
 
-          {unreadCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigateTab('mais')}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-sm font-medium flex items-center gap-2.5 self-start sm:self-auto hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors cursor-pointer"
-            >
-              <Bell className="w-4 h-4 shrink-0" />
-              <span className="whitespace-nowrap">
-                {unreadCount} {unreadCount === 1 ? 'nova notificação' : 'novas notificações'}
-              </span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            {onOpenPortalSelector && (
+              <button
+                type="button"
+                onClick={onOpenPortalSelector}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm font-semibold flex items-center gap-2 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap">Apostila / Relatório</span>
+              </button>
+            )}
+
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('mais')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-sm font-medium flex items-center gap-2.5 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors cursor-pointer"
+              >
+                <Bell className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap">
+                  {unreadCount} {unreadCount === 1 ? 'nova notificação' : 'novas notificações'}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Week Selector */}

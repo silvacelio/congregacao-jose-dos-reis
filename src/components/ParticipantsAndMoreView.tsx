@@ -79,6 +79,8 @@ interface ParticipantsAndMoreViewProps {
   circuitVisits: CircuitVisitReport[];
   onSaveCircuitVisit: (payload: CircuitVisitSavePayload) => Promise<CircuitVisitReport | void>;
   onDeleteCircuitVisit: (visitId: string) => Promise<void>;
+  onOpenPortalSelector?: () => void;
+  onRequestElderAccess?: () => Promise<void>;
   onSignOut: () => void;
 }
 
@@ -111,6 +113,8 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   circuitVisits,
   onSaveCircuitVisit,
   onDeleteCircuitVisit,
+  onOpenPortalSelector,
+  onRequestElderAccess,
   onSignOut,
 }) => {
   const [subSection, setSubSection] = useState<SubSection>('menu');
@@ -249,15 +253,15 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                 onClick={() => setSubSection('participantes')}
                 className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
               >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#0e6ba8]/10 dark:bg-[#3898d4]/15 flex items-center justify-center text-[#0e6ba8] dark:text-[#58b4ec]">
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="w-10 h-10 shrink-0 rounded-xl bg-[#0e6ba8]/10 dark:bg-[#3898d4]/15 flex items-center justify-center text-[#0e6ba8] dark:text-[#58b4ec]">
                     <Users className="w-5 h-5" />
                   </div>
-                  <div>
-                    <p className="text-base font-semibold text-slate-900 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
                       Diretório de Irmãos ({participants.length})
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       Anciãos, Servos Ministeriais e Publicadores
                       {isElder && pendingRequests.length > 0
                         ? ` · ${pendingRequests.length} pendente(s)`
@@ -265,7 +269,7 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                     </p>
                   </div>
                 </div>
-                <span className="text-slate-400">›</span>
+                <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
               </button>
 
               <button
@@ -273,22 +277,22 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                 onClick={() => setSubSection('notificacoes')}
                 className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
               >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-700 dark:text-amber-400">
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="w-10 h-10 shrink-0 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-700 dark:text-amber-400">
                     <Bell className="w-5 h-5" />
                   </div>
-                  <div>
-                    <p className="text-base font-semibold text-slate-900 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
                       Notificações
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       {unreadCount > 0
                         ? `${unreadCount} aviso(s) de designação não lido(s)`
                         : 'Todos os avisos em dia'}
                     </p>
                   </div>
                 </div>
-                <span className="text-slate-400">›</span>
+                <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
               </button>
 
               <button
@@ -296,44 +300,42 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                 onClick={() => setSubSection('historico')}
                 className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
               >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#1b7f6e]/10 flex items-center justify-center text-[#1b7f6e] dark:text-[#38b29d]">
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="w-10 h-10 shrink-0 rounded-xl bg-[#1b7f6e]/10 flex items-center justify-center text-[#1b7f6e] dark:text-[#38b29d]">
                     <History className="w-5 h-5" />
                   </div>
-                  <div>
-                    <p className="text-base font-semibold text-slate-900 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
                       Histórico Geral e Semanas Anteriores
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                       {weeks.length} semana(s) · {historyItems.length} registro(s) de designação
                     </p>
                   </div>
                 </div>
-                <span className="text-slate-400">›</span>
+                <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
               </button>
 
-              {isElder && (
-                <button
-                  type="button"
-                  onClick={() => setSubSection('visita_superintendente')}
-                  className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-[#0e6ba8]/10 dark:bg-[#3898d4]/15 flex items-center justify-center text-[#0e6ba8] dark:text-[#58b4ec]">
-                      <Briefcase className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <p className="text-base font-semibold text-slate-900 dark:text-white">
-                        Relatório da Visita do Superintendente de Circuito
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {circuitVisits.length} visita(s) no histórico · Estatísticas e impressão
-                      </p>
-                    </div>
+              <button
+                type="button"
+                onClick={() => setSubSection('visita_superintendente')}
+                className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="w-10 h-10 shrink-0 rounded-xl bg-[#0e6ba8]/10 dark:bg-[#3898d4]/15 flex items-center justify-center text-[#0e6ba8] dark:text-[#58b4ec]">
+                    <Briefcase className="w-5 h-5" />
                   </div>
-                  <span className="text-slate-400">›</span>
-                </button>
-              )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
+                      Relatório da Visita do Superintendente de Circuito
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {circuitVisits.length} visita(s) no histórico · Estatísticas e impressão
+                    </p>
+                  </div>
+                </div>
+                <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
+              </button>
             </div>
           </section>
 
@@ -405,6 +407,27 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                   Perfil: {isElder ? 'Ancião (Organizador)' : ROLE_LABELS[profile?.role || 'publicador']}
                 </p>
               </div>
+
+              {!isElder && onRequestElderAccess && (
+                <button
+                  type="button"
+                  onClick={() => void onRequestElderAccess()}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#0e6ba8]/10 hover:bg-[#0e6ba8]/15 dark:bg-[#3898d4]/15 dark:hover:bg-[#3898d4]/25 text-[#0e6ba8] dark:text-[#58b4ec] font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Solicitar Acesso de Ancião / Secretário</span>
+                </button>
+              )}
+
+              {onOpenPortalSelector && (
+                <button
+                  type="button"
+                  onClick={onOpenPortalSelector}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <span>Escolher entre Apostila e Relatório</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -702,12 +725,50 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
       )}
 
       {/* SUBSECTION: RELATÓRIO DA VISITA DO SUPERINTENDENTE DE CIRCUITO */}
-      {isElder && subSection === 'visita_superintendente' && (
-        <CircuitVisitReportTab
-          visits={circuitVisits}
-          onSaveVisit={onSaveCircuitVisit}
-          onDeleteVisit={onDeleteCircuitVisit}
-        />
+      {subSection === 'visita_superintendente' && (
+        isElder ? (
+          <CircuitVisitReportTab
+            visits={circuitVisits}
+            onSaveVisit={onSaveCircuitVisit}
+            onDeleteVisit={onDeleteCircuitVisit}
+          />
+        ) : (
+          <section className="rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 shrink-0 rounded-xl bg-[#0e6ba8]/10 dark:bg-[#3898d4]/15 flex items-center justify-center text-[#0e6ba8] dark:text-[#58b4ec]">
+                <Briefcase className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                  Relatório da Visita do Superintendente de Circuito
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Seu perfil atual é <strong>{ROLE_LABELS[profile?.role || 'publicador']}</strong>. O registro completo, estatísticas e impressão das visitas ficam liberados após o vínculo de Ancião pelo administrador da congregação.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              {onRequestElderAccess && (
+                <button
+                  type="button"
+                  onClick={() => void onRequestElderAccess()}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Solicitar Acesso de Ancião</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSubSection('menu')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Voltar ao Menu
+              </button>
+            </div>
+          </section>
+        )
       )}
 
       {/* Participant History Modal */}

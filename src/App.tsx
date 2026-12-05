@@ -78,8 +78,12 @@ import { ParticipantsAndMoreView } from './components/ParticipantsAndMoreView';
 import { ServiceReportsTab } from './components/ServiceReportsTab';
 import { OradoresTab } from './components/OradoresTab';
 import { CircuitVisitSavePayload } from './components/CircuitVisitReportTab';
+import { PortalSelectorModal } from './components/PortalSelectorModal';
 
-const BOOTSTRAPPED_ELDER_EMAIL = 'silvaevangcelio@gmail.com';
+const BOOTSTRAPPED_ELDER_EMAILS = new Set([
+  'silvaevangcelio@gmail.com',
+  'afnapoleao@hotmail.com',
+]);
 
 function AppContent() {
   const [authReady, setAuthReady] = useState(false);
@@ -129,10 +133,28 @@ function AppContent() {
     displayName: string;
     requestedCategory: UserRole;
   } | null>(null);
+  const pendingTabAfterSignInRef = useRef<AppTab | null>(null);
+
+  const [showPortalSelector, setShowPortalSelector] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('jvm_portal_selector_seen') !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const dismissPortalSelector = () => {
+    try {
+      sessionStorage.setItem('jvm_portal_selector_seen', '1');
+    } catch {
+      // Ignore storage errors
+    }
+    setShowPortalSelector(false);
+  };
 
   const isElder = useMemo(() => {
     if (!firebaseUser || !firebaseUser.emailVerified) return false;
-    if (firebaseUser.email === BOOTSTRAPPED_ELDER_EMAIL) return true;
+    if (BOOTSTRAPPED_ELDER_EMAILS.has((firebaseUser.email || '').toLowerCase())) return true;
     return elderDocExists || profile?.role === 'anciao';
   }, [firebaseUser, elderDocExists, profile]);
 
@@ -188,7 +210,8 @@ function AppContent() {
 
       try {
         const isBootstrap =
-          user.emailVerified && user.email === BOOTSTRAPPED_ELDER_EMAIL;
+          user.emailVerified &&
+          BOOTSTRAPPED_ELDER_EMAILS.has((user.email || '').toLowerCase());
         const userRef = doc(db, 'users', user.uid);
         const snap = await getDoc(userRef);
 
@@ -541,7 +564,12 @@ function AppContent() {
     setIsSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
+      if (pendingTabAfterSignInRef.current) {
+        setActiveTab(pendingTabAfterSignInRef.current);
+        pendingTabAfterSignInRef.current = null;
+      }
     } catch (err) {
+      pendingTabAfterSignInRef.current = null;
       const firebaseErr = err as { code?: string; message?: string };
       const code = firebaseErr?.code || '';
       const message = firebaseErr?.message || (err instanceof Error ? err.message : '');
@@ -576,12 +604,47 @@ function AppContent() {
     }
   };
 
+  const handleSignInForReports = async () => {
+    pendingTabAfterSignInRef.current = 'relatorios';
+    await handleSignIn();
+  };
+
   const handleCreateAccount = async (payload: {
     displayName: string;
     requestedCategory: UserRole;
   }) => {
     pendingRegRef.current = payload;
     await handleSignIn();
+  };
+
+  const handleRequestElderAccess = async () => {
+    if (!firebaseUser) return;
+    try {
+      const reqRef = doc(db, 'registrationRequests', firebaseUser.uid);
+      const existingReq = await getDoc(reqRef);
+      if (existingReq.exists()) {
+        const status = existingReq.data()?.status;
+        if (status === 'aprovado') {
+          showToast('Seu vínculo já foi aprovado; recarregue o aplicativo se o perfil não atualizar.');
+          return;
+        }
+        showToast('Solicitação já enviada! Aguarde a aprovação de um ancião em Diretório de Irmãos.');
+        return;
+      }
+      const rawName = profile?.displayName || firebaseUser.displayName || 'Irmão da Congregação';
+      const safeName = rawName.trim().length >= 2 ? rawName.trim().slice(0, 120) : 'Irmão da Congregação';
+      await setDoc(reqRef, {
+        uid: firebaseUser.uid,
+        displayName: safeName,
+        requestedCategory: 'anciao',
+        status: 'pendente',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Solicitação de acesso de Ancião enviada para aprovação.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `registrationRequests/${firebaseUser.uid}`);
+    }
   };
 
   const handleSignOut = async () => {
@@ -1660,6 +1723,7 @@ function AppContent() {
           onToggleTheme={handleToggleTheme}
           onChangeFontScale={handleChangeFontScale}
           onSignIn={handleSignIn}
+          onSignInForReports={handleSignInForReports}
           onCreateAccount={handleCreateAccount}
         />
       </div>
@@ -1776,6 +1840,7 @@ function AppContent() {
               setActiveTab('apostila');
             }}
             onDuplicateNextWeek={handleDuplicateNextWeek}
+            onOpenPortalSelector={() => setShowPortalSelector(true)}
             participantsCount={participants.filter((p) => p.active).length}
             isSeeding={isSeeding}
           />
@@ -1871,6 +1936,8 @@ function AppContent() {
             circuitVisits={circuitVisits}
             onSaveCircuitVisit={handleSaveCircuitVisit}
             onDeleteCircuitVisit={handleDeleteCircuitVisit}
+            onOpenPortalSelector={() => setShowPortalSelector(true)}
+            onRequestElderAccess={handleRequestElderAccess}
             onSignOut={handleSignOut}
           />
         )}
@@ -1926,6 +1993,21 @@ function AppContent() {
           {toastMessage}
         </div>
       )}
+
+      <PortalSelectorModal
+        isOpen={showPortalSelector}
+        mode="authenticated"
+        onClose={dismissPortalSelector}
+        onSelectApostila={() => {
+          dismissPortalSelector();
+          setActiveTab('inicio');
+        }}
+        onSelectRelatoriosApp={() => {
+          dismissPortalSelector();
+          setActiveTab('relatorios');
+        }}
+        onOpenExternalPortal={dismissPortalSelector}
+      />
     </div>
   );
 }
