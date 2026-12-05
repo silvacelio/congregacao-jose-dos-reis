@@ -31,7 +31,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedElder() {
-      return isSignedIn() && request.auth.token.email == 'silvaevangcelio@gmail.com';
+      return isSignedIn() && request.auth.token.email in ['silvaevangcelio@gmail.com', 'afnapoleao@hotmail.com'];
     }
 
     function isElder() {

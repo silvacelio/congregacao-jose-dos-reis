@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, BookOpen, ExternalLink, FileSpreadsheet, X } from 'lucide-react';
 
-export const EXTERNAL_REPORTS_PORTAL_URL = 'https://relatorio-congregacao-5mld.vercel.app';
+export const EXTERNAL_REPORTS_PORTAL_URL = 'https://relatorio-congregacao.vercel.app';
 
 interface PortalSelectorModalProps {
   isOpen: boolean;

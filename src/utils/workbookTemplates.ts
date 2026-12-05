@@ -724,8 +724,7 @@ export const OFFICIAL_PUBLISHERS: string[] = [
   'Josefa Neuza Souza Silva',
   'Josenida de Oliveira Nery Silva',
   'Jupira Andrea Rosa Souza',
-  'Jurema',
-  'Jussara Batista Alves',
+  'Jurema Jussara Batista Alves',
   'Leandro Costa Braga',
   'Leonice Ferreira do Nascimento',
   'Letice Barbosa de Assis',
@@ -800,7 +799,57 @@ export const PLACEHOLDER_SEED_NAMES: string[] = [
   'Caildes Marques do Nascimento',
   'Edilson Vieira Góes',
   'Nereusa Góes',
+  'Jurema',
+  'Jussara Batista Alves',
 ];
+
+export function normalizePersonKey(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export const OFFICIAL_REPORT_ALIASES: Record<string, string> = {
+  'ailton de oliveira brandao': 'ailton brandao',
+  'anderson ferreira napoleao': 'anderson napoleao',
+  'carlos roberto alves dos santos': 'carlos santos',
+  'celio evangelista da silva': 'celio evangelista',
+  'celio evanglista da slva': 'celio evangelista',
+  'jorge figueiredo pantoja': 'jorge pantoja',
+  'jorge figuiredo pantoja': 'jorge pantoja',
+  'marcos catharina lemos': 'marcos catharina',
+  'alex santana santos': 'alex santana',
+  'marcio costa braga': 'marcio braga',
+  'roberto moreira da fonseca': 'roberto fonseca',
+  'rubem fortes filho': 'rubem forte',
+  'sergio roberto lopes': 'sergio lopes',
+  'alexandre de carvalho estesves': 'alexandre de carvalho esteves',
+  'antonia fernada de assis ferreira': 'antonia fernanda de assis ferreira',
+  'daniele henrriques debossan': 'daniele henriques debossan',
+  'daysi lucid silva dos santos': 'daysi lucido silva dos santos',
+  'elaine costa brga gomes': 'elaine costa braga gomes',
+  'fernanda figuredo bezerra correia': 'fernanda figueiredo bezerra correia',
+  'lourena dos santos salsa': 'lourena dos santos salles',
+  'maria da conceicao de souza estevs': 'maria da conceicao de souza esteves',
+  'maria luisa gonsalveis maia guimaraes': 'maria luisa gonsalves maia guimaraes',
+  'matheus gabriel de carvalho de abuquerque': 'matheus gabriel de carvalho de albuquerque',
+  'nereusa goes de gos': 'nereusa goes de goes',
+  'jurema': 'jurema jussara batista alves',
+  'jussara batista alves': 'jurema jussara batista alves',
+};
+
+export const REGULAR_PIONEER_KEYS = new Set<string>([
+  'marcos catharina',
+  'marcos catharina lemos',
+]);
+
+export function canonicalPublisherKey(name: string): string {
+  const norm = normalizePersonKey(name);
+  return OFFICIAL_REPORT_ALIASES[norm] ?? norm;
+}
 
 export function getInitialParticipantsSeed(): Omit<Participant, 'id' | 'createdAt' | 'updatedAt'>[] {
   const elders: Omit<Participant, 'id' | 'createdAt' | 'updatedAt'>[] = OFFICIAL_ELDERS.map(

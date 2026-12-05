@@ -1790,7 +1790,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         : `Apenas ${activeParticipants.length} participante(s) carregado(s).`}
                     </p>
                     <p className="text-xs opacity-80">
-                      Toque para carregar os 102 irmãos oficiais (7 Anciãos, 6 Servos e 89 Publicadores) nas listas abaixo.
+                      Toque para carregar os 101 irmãos oficiais (7 Anciãos, 6 Servos e 88 Publicadores) nas listas abaixo.
                     </p>
                   </div>
                   <button
@@ -1806,7 +1806,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     }}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs sm:text-sm font-semibold shrink-0 cursor-pointer disabled:opacity-60"
                   >
-                    {syncingRoster ? 'Carregando...' : 'Carregar 102 Irmãos Agora'}
+                    {syncingRoster ? 'Carregando...' : 'Carregar 101 Irmãos Agora'}
                   </button>
                 </div>
               )}
@@ -2510,24 +2510,24 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 quickAssign.kind !== 'meetingDates' &&
                 quickAssign.kind !== 'salaBNote' && (
                   <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2 text-xs">
-                    <span className="text-amber-950 dark:text-amber-100 font-medium">
-                      Lista de 102 irmãos não carregada.
-                    </span>
-                    <button
-                      type="button"
-                      disabled={syncingRoster}
-                      onClick={async () => {
-                        setSyncingRoster(true);
-                        try {
-                          await onSyncOfficialRoster();
-                        } finally {
-                          setSyncingRoster(false);
-                        }
-                      }}
-                      className="min-h-[36px] px-3 rounded-lg bg-[#0e6ba8] text-white font-semibold shrink-0 cursor-pointer disabled:opacity-60"
-                    >
-                      {syncingRoster ? 'Carregando...' : 'Carregar 102'}
-                    </button>
+                      <span className="text-amber-950 dark:text-amber-100 font-medium">
+                        Lista de 101 irmãos não carregada.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={syncingRoster}
+                        onClick={async () => {
+                          setSyncingRoster(true);
+                          try {
+                            await onSyncOfficialRoster();
+                          } finally {
+                            setSyncingRoster(false);
+                          }
+                        }}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#0e6ba8] text-white font-semibold shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        {syncingRoster ? 'Carregando...' : 'Carregar 101'}
+                      </button>
                   </div>
                 )}
 

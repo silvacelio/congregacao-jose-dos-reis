@@ -1299,14 +1299,14 @@ function AppContent() {
       }
 
       if (!silent) {
-        showToast('Diretório oficial (102 irmãos) sincronizado com sucesso.');
+        showToast('Diretório oficial (101 irmãos) sincronizado com sucesso.');
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'participants');
     }
   };
 
-  // Auto-populate the 102 official congregation members for Elders if empty or outdated
+  // Auto-populate the 101 official congregation members for Elders if empty or outdated
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || !participantsLoaded) return;
     if (autoSyncedRef.current) return;

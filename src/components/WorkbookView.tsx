@@ -1844,7 +1844,7 @@ export const WorkbookView: React.FC<WorkbookViewProps> = ({
               {activeParticipants.length < 13 && onSyncOfficialRoster && (
                 <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2 text-xs">
                   <span className="text-amber-950 dark:text-amber-100 font-medium">
-                    Lista de 102 irmãos não carregada.
+                    Lista de 101 irmãos não carregada.
                   </span>
                   <button
                     type="button"
@@ -1859,7 +1859,7 @@ export const WorkbookView: React.FC<WorkbookViewProps> = ({
                     }}
                     className="min-h-[36px] px-3 rounded-lg bg-[#0e6ba8] text-white font-semibold shrink-0 cursor-pointer disabled:opacity-60"
                   >
-                    {syncingRoster ? 'Carregando...' : 'Carregar 102'}
+                    {syncingRoster ? 'Carregando...' : 'Carregar 101'}
                   </button>
                 </div>
               )}

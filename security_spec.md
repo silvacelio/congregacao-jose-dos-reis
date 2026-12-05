@@ -2,7 +2,7 @@
 
 ## 1. Invariantes de Dados
 
-1. **Isolamento de Papéis (RBAC Anciãos)**: Somente usuários verificados em `/elders/{uid}` (ou o e-mail inicial `silvaevangcelio@gmail.com`) podem criar, editar ou excluir registros em `weeks`, `schedules`, `participants`, `participants/{id}/private`, `assignmentHistory` e `elders`.
+1. **Isolamento de Papéis (RBAC Anciãos)**: Somente usuários verificados em `/elders/{uid}` (ou os e-mails iniciais `silvaevangcelio@gmail.com` e `afnapoleao@hotmail.com`) podem criar, editar ou excluir registros em `weeks`, `schedules`, `participants`, `participants/{id}/private`, `assignmentHistory` e `elders`.
 2. **Auto-promoção Bloqueada**: Nenhum usuário comum pode criar ou atualizar seu documento em `/users/{uid}` definindo `role == 'anciao'`, nem alterar `uid`, `role`, `participantId` ou `createdAt` após a criação.
 3. **Privacidade das Anotações Pessoais**: Documentos em `/users/{uid}/notes/{noteId}` são acessíveis exclusivamente ao próprio `uid` autenticado (`isOwner(uid)`). Nem mesmo anciãos têm acesso às anotações privadas de outros irmãos.
 4. **Isolamento de PII**: E-mail e telefone em `/users/{uid}/private/{docId}` e `/participants/{id}/private/{docId}` ficam separados das coleções públicas/congregacionais e restritos ao dono ou aos anciãos.
