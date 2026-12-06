@@ -515,45 +515,68 @@ export function formatScheduleForWhatsApp(
   schedule: WeekSchedule
 ): string {
   const lines: string[] = [];
-  lines.push(`*Apostila Vida e Ministério — Congregação José dos Reis*`);
-  lines.push(`Semana: ${workbook.weekLabel}`);
+  lines.push(`*CONGREGAÇÃO JOSÉ DOS REIS — Nº 32078*`);
+  lines.push(`*Designações da semana — ${workbook.weekLabel}*`);
   if (workbook.bibleReading) {
     lines.push(`Leitura da Bíblia: ${workbook.bibleReading}`);
   }
   lines.push('');
-  lines.push(`Cântico Inicial: ${workbook.openingSong || '—'}`);
-  lines.push(`Presidente: ${schedule.chairmanName || 'A definir'}`);
-  lines.push(`Oração Inicial: ${schedule.openingPrayerName || 'A definir'}`);
-  lines.push('');
-  lines.push(`*1. Tesouros da Palavra de Deus*`);
-  schedule.treasuresAssignments.forEach((a, idx) => {
-    const part = workbook.treasuresParts[idx];
-    lines.push(`• ${part?.number || idx + 1}. ${part?.title || a.partTitle}: ${a.participantName || 'A definir'}`);
-  });
-  lines.push('');
-  lines.push(`*2. Faça Seu Melhor no Ministério*`);
-  schedule.ministryAssignments.forEach((a, idx) => {
-    const part = workbook.ministryParts[idx];
-    const duo = a.assistantName
-      ? `${a.studentName || 'A definir'} / ${a.assistantName}`
-      : a.studentName || 'A definir';
-    lines.push(`• ${part?.number || idx + 4}. ${part?.title || a.partTitle} (${a.room}): ${duo}`);
-  });
-  lines.push('');
-  lines.push(`*3. Nossa Vida Cristã*`);
-  lines.push(`Cântico de Transição: ${workbook.transitionSong || '—'}`);
-  schedule.christianLifeAssignments.forEach((a, idx) => {
-    const part = workbook.christianLifeParts[idx];
-    lines.push(`• ${part?.number || idx + 7}. ${part?.title || a.partTitle}: ${a.participantName || 'A definir'}`);
-  });
+  lines.push(`*REUNIÃO VIDA E MINISTÉRIO CRISTÃO (MEIO DE SEMANA)*`);
+  lines.push(`• Presidente: ${schedule.chairmanName || 'A definir'}`);
   lines.push(
-    `• Estudo Bíblico de Congregação (${workbook.cbsLesson || workbook.cbsPublication || 'Estudo'}): Dirigente: ${
-      schedule.cbsConductorName || 'A definir'
-    } | Leitor: ${schedule.cbsReaderName || 'A definir'}`
+    `• Cântico ${workbook.openingSong || '—'} e oração | Comentários iniciais: ${
+      schedule.openingPrayerName || 'A definir'
+    }`
   );
   lines.push('');
-  lines.push(`Cântico Final: ${workbook.closingSong || '—'}`);
-  lines.push(`Oração Final: ${schedule.closingPrayerName || 'A definir'}`);
+  lines.push(`*TESOUROS DA PALAVRA DE DEUS*`);
+  schedule.treasuresAssignments.forEach((a, idx) => {
+    const part = workbook.treasuresParts[idx];
+    const mins = part?.minutes ? ` (${part.minutes} min)` : '';
+    lines.push(
+      `• ${part?.number || idx + 1}. ${part?.title || a.partTitle}${mins}: ${
+        a.participantName || 'A definir'
+      }`
+    );
+  });
+  lines.push('');
+  lines.push(`*FAÇA SEU MELHOR NO MINISTÉRIO*`);
+  schedule.ministryAssignments.forEach((a, idx) => {
+    const part = workbook.ministryParts[idx];
+    const mins = part?.minutes ? ` (${part.minutes} min)` : '';
+    const duo = a.assistantName
+      ? `${a.studentName || 'A definir'} / Ajudante: ${a.assistantName}`
+      : a.studentName || 'A definir';
+    const roomSuffix = a.room === 'Sala B' ? ' [Sala B]' : '';
+    lines.push(
+      `• ${part?.number || idx + 4}. ${part?.title || a.partTitle}${mins}${roomSuffix}: ${duo}`
+    );
+  });
+  lines.push('');
+  lines.push(`*VIDA CRISTÃ*`);
+  lines.push(`• Cântico ${workbook.transitionSong || '—'}`);
+  schedule.christianLifeAssignments.forEach((a, idx) => {
+    const part = workbook.christianLifeParts[idx];
+    const mins = part?.minutes ? ` (${part.minutes} min)` : '';
+    lines.push(
+      `• ${part?.number || idx + 7}. ${part?.title || a.partTitle}${mins}: ${
+        a.participantName || 'A definir'
+      }`
+    );
+  });
+  lines.push(
+    `• Estudo bíblico de congregação (30 min) — Dirigente${
+      workbook.cbsLesson ? ` (${workbook.cbsLesson})` : ''
+    }: ${schedule.cbsConductorName || 'A definir'}`
+  );
+  lines.push(
+    `• Estudo bíblico de congregação — Leitor: ${schedule.cbsReaderName || 'A definir'}`
+  );
+  lines.push(
+    `• Cântico ${workbook.closingSong || '—'} e oração final: ${
+      schedule.closingPrayerName || 'A definir'
+    }`
+  );
 
   const sun = schedule.sundayMeeting;
   if (
@@ -571,18 +594,24 @@ export function formatScheduleForWhatsApp(
       sun.speaker)
   ) {
     lines.push('');
-    lines.push(`*Reunião de Domingo (${formatShortDate(sun.date)})*`);
-    if (sun.speaker) lines.push(`Orador: ${sun.speaker}${sun.talkTheme ? ` (${sun.talkTheme})` : ''}`);
-    lines.push(`Presidente: ${sun.chairman || 'A definir'}`);
-    lines.push(`Oração Inicial: ${sun.openingPrayer || 'A definir'}`);
-    lines.push(`Dir. A Sentinela: ${sun.watchtowerConductor || 'A definir'}`);
-    lines.push(`Leitor A Sentinela: ${sun.watchtowerReader || 'A definir'}`);
-    lines.push(`Indicadores Aud/Ent: ${sun.attendants || 'A definir'}`);
-    lines.push(`Microfone Volante: ${sun.micHandlers || 'A definir'}`);
-    lines.push(`Operador Vídeo: ${sun.videoOperator || 'A definir'}`);
-    lines.push(`Operador Áudio: ${sun.audioOperator || 'A definir'}`);
-    lines.push(`Indicador Zoom: ${sun.zoomAttendant || 'A definir'}`);
-    lines.push(`Oração Final: ${sun.closingPrayer || 'A definir'}`);
+    lines.push(`*REUNIÃO DE FIM DE SEMANA (${formatShortDate(sun.date)})*`);
+    lines.push(`• Presidente: ${sun.chairman || 'A definir'}`);
+    lines.push(`• Oração inicial: ${sun.openingPrayer || 'A definir'}`);
+    lines.push(`• Discurso público (30 min): ${sun.speaker || 'A definir'}`);
+    if (sun.talkTheme) {
+      lines.push(`  _Tema do discurso: ${sun.talkTheme}_`);
+    }
+    lines.push(`• Estudo de A Sentinela — Dirigente: ${sun.watchtowerConductor || 'A definir'}`);
+    lines.push(`• Estudo de A Sentinela — Leitor: ${sun.watchtowerReader || 'A definir'}`);
+    if (sun.attendants || sun.micHandlers || sun.videoOperator || sun.audioOperator || sun.zoomAttendant) {
+      lines.push(`*Equipe de Apoio*`);
+      if (sun.attendants) lines.push(`• Indicadores Aud/Ent: ${sun.attendants}`);
+      if (sun.micHandlers) lines.push(`• Microfone Volante: ${sun.micHandlers}`);
+      if (sun.videoOperator) lines.push(`• Operador Vídeo: ${sun.videoOperator}`);
+      if (sun.audioOperator) lines.push(`• Operador Áudio: ${sun.audioOperator}`);
+      if (sun.zoomAttendant) lines.push(`• Indicador Zoom: ${sun.zoomAttendant}`);
+    }
+    lines.push(`• Oração final: ${sun.closingPrayer || 'A definir'}`);
   }
   return lines.join('\n');
 }

@@ -23,11 +23,36 @@ export interface BulletinEntry {
   schedule?: WeekSchedule;
 }
 
-export type BulletinPdfMode = 'thursday_sunday' | 'ministry_sheet' | 'thursday_full';
+export type BulletinPdfMode =
+  | 'official_board'
+  | 'thursday_sunday'
+  | 'ministry_sheet'
+  | 'thursday_full';
 
 export interface BulletinPdfOptions {
   mode: BulletinPdfMode;
   uid?: string;
+}
+
+export interface OfficialBoardRow {
+  part: string;
+  assignee: string;
+  helper: string;
+  italic?: boolean;
+}
+
+export interface OfficialBoardSection {
+  title: string;
+  rows: OfficialBoardRow[];
+}
+
+export interface OfficialBoardData {
+  weekId: string;
+  congregationHeader: string;
+  subtitle: string;
+  footerRange: string;
+  midweekSections: OfficialBoardSection[];
+  weekendSections: OfficialBoardSection[];
 }
 
 export interface MinistrySheetRow {
@@ -50,9 +75,265 @@ function toUpperValue(val?: string): string {
   return trimmed ? trimmed.toUpperCase() : 'A DEFINIR';
 }
 
-function toUpperOptional(val?: string): string {
-  const trimmed = (val || '').trim();
-  return trimmed ? trimmed.toUpperCase() : '';
+function formatWeekRangeLowerWithYear(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
+  const start = new Date(parts[0], parts[1] - 1, parts[2]);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const monthsLower = [
+    'janeiro',
+    'fevereiro',
+    'março',
+    'abril',
+    'maio',
+    'junho',
+    'julho',
+    'agosto',
+    'setembro',
+    'outubro',
+    'novembro',
+    'dezembro',
+  ];
+  const sDay = start.getDate();
+  const eDay = end.getDate();
+  const sMonth = monthsLower[start.getMonth()] || '';
+  const eMonth = monthsLower[end.getMonth()] || '';
+  const eYear = end.getFullYear();
+  if (start.getMonth() === end.getMonth()) {
+    return `${sDay} a ${eDay} de ${sMonth} de ${eYear}`;
+  }
+  if (start.getFullYear() === end.getFullYear()) {
+    return `${sDay} de ${sMonth} a ${eDay} de ${eMonth} de ${eYear}`;
+  }
+  return `${sDay} de ${sMonth} de ${start.getFullYear()} a ${eDay} de ${eMonth} de ${eYear}`;
+}
+
+export function buildOfficialBoardData(
+  workbook: WeekWorkbook,
+  schedule: WeekSchedule | undefined,
+  uid = 'pdf'
+): OfficialBoardData {
+  const synced = syncScheduleWithWorkbook(schedule, workbook, uid);
+  const blankSun = createBlankSundayMeeting(workbook.startDate);
+  const sun = { ...blankSun, ...(synced.sundayMeeting || {}) };
+
+  const thursIso = getEffectiveThursdayIso(workbook, synced);
+  const sunIso = getEffectiveSundayIso(workbook, synced);
+  const thursShort = formatShortDate(thursIso).slice(0, 5);
+  const sunShort = formatShortDate(sunIso);
+
+  const openSong = (workbook.openingSong || '').trim();
+  const transSong = (workbook.transitionSong || '').trim();
+  const closeSong = (workbook.closingSong || '').trim();
+
+  const treasuresRows: OfficialBoardRow[] = synced.treasuresAssignments.map((item, idx) => {
+    const wbPart = workbook.treasuresParts[idx];
+    const num = wbPart?.number || String(idx + 1);
+    const title = (wbPart?.title || item.partTitle || `Parte ${num}`).trim();
+    const mins = wbPart?.minutes ? ` (${wbPart.minutes} min)` : '';
+    const ref = (wbPart?.reference || '').trim();
+    const isReading =
+      item.partId === 'tes-3' || title.toLowerCase().includes('leitura da bíblia');
+    let partLabel = `${num}. ${title}${mins}`;
+    if (isReading && workbook.bibleReading?.trim() && !title.includes(workbook.bibleReading.trim())) {
+      partLabel = `${num}. Leitura da Bíblia: ${workbook.bibleReading.trim()}${mins}`;
+    } else if (ref) {
+      partLabel += ` — ${ref}`;
+    }
+    return {
+      part: partLabel,
+      assignee: (item.participantName || '').trim() || 'A definir',
+      helper: '',
+    };
+  });
+
+  const ministryRows: OfficialBoardRow[] = synced.ministryAssignments.map((item, idx) => {
+    const wbPart = workbook.ministryParts[idx];
+    const num = wbPart?.number || String(idx + 4);
+    const title = (wbPart?.title || item.partTitle || `Parte ${num}`).trim();
+    const mins = wbPart?.minutes ? ` (${wbPart.minutes} min)` : '';
+    const ref = (wbPart?.reference || '').trim();
+    const roomNote = item.room === 'Sala B' ? ' [Sala B]' : '';
+    return {
+      part: `${num}. ${title}${mins}${ref ? ` — ${ref}` : ''}${roomNote}`,
+      assignee: (item.studentName || '').trim() || 'A definir',
+      helper: (item.assistantName || '').trim(),
+    };
+  });
+
+  const lifeRows: OfficialBoardRow[] = [
+    {
+      part: transSong ? `Cântico ${transSong}` : 'Cântico',
+      assignee: '',
+      helper: '',
+    },
+  ];
+
+  synced.christianLifeAssignments.forEach((item, idx) => {
+    const wbPart = workbook.christianLifeParts[idx];
+    const num = wbPart?.number || String(idx + 7);
+    const title = (wbPart?.title || item.partTitle || `Parte ${num}`).trim();
+    const mins = wbPart?.minutes ? ` (${wbPart.minutes} min)` : '';
+    lifeRows.push({
+      part: `${num}. ${title}${mins}`,
+      assignee: (item.participantName || '').trim() || 'A definir',
+      helper: '',
+    });
+    if (wbPart?.reference?.trim()) {
+      lifeRows.push({
+        part: wbPart.reference.trim(),
+        assignee: '',
+        helper: '',
+        italic: true,
+      });
+    }
+  });
+
+  const cbsNum = String(7 + synced.christianLifeAssignments.length);
+  const cbsRef = (workbook.cbsLesson || workbook.cbsPublication || '').trim();
+  lifeRows.push({
+    part: `${cbsNum}. Estudo bíblico de congregação (30 min) — Dirigente${cbsRef ? ` — ${cbsRef}` : ''}`,
+    assignee: (synced.cbsConductorName || '').trim() || 'A definir',
+    helper: '',
+  });
+  lifeRows.push({
+    part: `${cbsNum}. Estudo bíblico de congregação — Leitor`,
+    assignee: (synced.cbsReaderName || '').trim() || 'A definir',
+    helper: '',
+  });
+
+  const midweekSections: OfficialBoardSection[] = [
+    {
+      title: 'ABERTURA',
+      rows: [
+        {
+          part: 'Presidente',
+          assignee: (synced.chairmanName || '').trim() || 'A definir',
+          helper: '',
+        },
+        {
+          part: `${openSong ? `Cântico ${openSong} e oração` : 'Cântico e oração'} | Comentários iniciais (1 min)`,
+          assignee: (synced.openingPrayerName || '').trim() || 'A definir',
+          helper: '',
+        },
+      ],
+    },
+    {
+      title: 'TESOUROS DA PALAVRA DE DEUS',
+      rows: treasuresRows,
+    },
+    {
+      title: 'FAÇA SEU MELHOR NO MINISTÉRIO',
+      rows: ministryRows,
+    },
+    {
+      title: 'VIDA CRISTÃ',
+      rows: lifeRows,
+    },
+    {
+      title: 'ENCERRAMENTO',
+      rows: [
+        {
+          part: closeSong ? `Cântico ${closeSong} e oração final` : 'Oração final',
+          assignee: (synced.closingPrayerName || '').trim() || 'A definir',
+          helper: '',
+        },
+      ],
+    },
+  ];
+
+  const weekendSections: OfficialBoardSection[] = [
+    {
+      title: 'ABERTURA',
+      rows: [
+        {
+          part: 'Presidente',
+          assignee: sun.chairman.trim() || 'A definir',
+          helper: '',
+        },
+        {
+          part: 'Oração inicial',
+          assignee: sun.openingPrayer.trim() || 'A definir',
+          helper: '',
+        },
+      ],
+    },
+    {
+      title: 'DISCURSO PÚBLICO',
+      rows: [
+        {
+          part: 'Discurso público (30 min)',
+          assignee: sun.speaker.trim() || 'A definir',
+          helper: '',
+        },
+        {
+          part: `Tema do discurso: ${sun.talkTheme.trim() || 'A definir'}`,
+          assignee: '',
+          helper: '',
+          italic: true,
+        },
+      ],
+    },
+    {
+      title: 'ESTUDO DE A SENTINELA',
+      rows: [
+        {
+          part: 'Estudo de A Sentinela (60 min) — Dirigente',
+          assignee: sun.watchtowerConductor.trim() || 'A definir',
+          helper: '',
+        },
+        {
+          part: 'Estudo de A Sentinela — Leitor',
+          assignee: sun.watchtowerReader.trim() || 'A definir',
+          helper: '',
+        },
+      ],
+    },
+  ];
+
+  const supportRows: OfficialBoardRow[] = [];
+  if (sun.attendants.trim()) {
+    supportRows.push({ part: 'Indicadores Aud/Ent', assignee: sun.attendants.trim(), helper: '' });
+  }
+  if (sun.micHandlers.trim()) {
+    supportRows.push({ part: 'Microfone Volante', assignee: sun.micHandlers.trim(), helper: '' });
+  }
+  if (sun.videoOperator.trim()) {
+    supportRows.push({ part: 'Operador Vídeo', assignee: sun.videoOperator.trim(), helper: '' });
+  }
+  if (sun.audioOperator.trim()) {
+    supportRows.push({ part: 'Operador Áudio', assignee: sun.audioOperator.trim(), helper: '' });
+  }
+  if (sun.zoomAttendant.trim()) {
+    supportRows.push({ part: 'Indicador Zoom', assignee: sun.zoomAttendant.trim(), helper: '' });
+  }
+  if (supportRows.length > 0) {
+    weekendSections.push({
+      title: 'EQUIPE DE APOIO (SOM, VÍDEO E INDICADORES)',
+      rows: supportRows,
+    });
+  }
+
+  weekendSections.push({
+    title: 'ENCERRAMENTO',
+    rows: [
+      {
+        part: 'Oração final',
+        assignee: sun.closingPrayer.trim() || 'A definir',
+        helper: '',
+      },
+    ],
+  });
+
+  return {
+    weekId: workbook.weekId,
+    congregationHeader: 'CONGREGAÇÃO JOSÉ DOS REIS — CONGREGAÇÃO Nº 32078',
+    subtitle: `Designações da semana — ${formatWeekRangeLowerWithYear(workbook.startDate)}`,
+    footerRange: `${thursShort} a ${sunShort}`,
+    midweekSections,
+    weekendSections,
+  };
 }
 
 export function getEffectiveThursdayIso(
@@ -563,14 +844,207 @@ function drawMinistrySheetPdf(
   doc.text('Congregação José dos Reis', pageW / 2, pageH - 7, { align: 'center' });
 }
 
-export function generateBulletinBoardPdf(
+function drawOfficialBoardTable(
+  doc: jsPDF,
+  title: string,
+  sections: OfficialBoardSection[],
+  x: number,
+  startY: number,
+  tableW: number,
+  compact: boolean
+): number {
+  const colPartW = tableW * 0.52;
+  const colAssigneeW = tableW * 0.25;
+  const colHelperW = tableW - colPartW - colAssigneeW;
+
+  let y = startY;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(compact ? 9.6 : 10.4);
+  doc.setTextColor(15, 23, 42);
+  doc.text(title, x, y);
+  y += compact ? 2.2 : 2.8;
+
+  // Teal Header Bar (#0f766e)
+  const headerH = compact ? 5.8 : 6.6;
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.25);
+  doc.setFillColor(15, 118, 110);
+  doc.rect(x, y, colPartW, headerH, 'FD');
+  doc.rect(x + colPartW, y, colAssigneeW, headerH, 'FD');
+  doc.rect(x + colPartW + colAssigneeW, y, colHelperW, headerH, 'FD');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(compact ? 7.8 : 8.4);
+  const headerTextY = y + headerH / 2 + 1.1;
+  doc.text('Parte', x + 2, headerTextY);
+  doc.text('Designado', x + colPartW + 2, headerTextY);
+  doc.text('Ajudante', x + colPartW + colAssigneeW + 2, headerTextY);
+  y += headerH;
+
+  const fontSize = compact ? 7.5 : 8.1;
+  const lineH = compact ? 3.2 : 3.55;
+  const minRowH = compact ? 5.1 : 5.8;
+  const bandH = compact ? 4.8 : 5.4;
+
+  sections.forEach((sec) => {
+    doc.setFillColor(204, 235, 230);
+    doc.setDrawColor(203, 213, 225);
+    doc.rect(x, y, tableW, bandH, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(compact ? 7.3 : 7.8);
+    doc.setTextColor(17, 94, 89);
+    doc.text(sec.title, x + 2, y + bandH / 2 + 1.0);
+    y += bandH;
+
+    sec.rows.forEach((row) => {
+      doc.setFont('helvetica', row.italic ? 'italic' : 'normal');
+      doc.setFontSize(fontSize);
+      const partLines = doc.splitTextToSize(row.part, colPartW - 4) as string[];
+      const assigneeLines = row.assignee
+        ? (doc.splitTextToSize(row.assignee, colAssigneeW - 4) as string[])
+        : [];
+      const helperLines = row.helper
+        ? (doc.splitTextToSize(row.helper, colHelperW - 4) as string[])
+        : [];
+
+      const maxLines = Math.max(partLines.length, assigneeLines.length, helperLines.length, 1);
+      const rowH = Math.max(minRowH, maxLines * lineH + 2.2);
+
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(203, 213, 225);
+      if (row.italic) {
+        doc.rect(x, y, tableW, rowH, 'FD');
+      } else {
+        doc.rect(x, y, colPartW, rowH, 'FD');
+        doc.rect(x + colPartW, y, colAssigneeW, rowH, 'FD');
+        doc.rect(x + colPartW + colAssigneeW, y, colHelperW, rowH, 'FD');
+      }
+
+      doc.setTextColor(30, 41, 59);
+      doc.setFont('helvetica', row.italic ? 'italic' : 'normal');
+      doc.setFontSize(fontSize);
+      const pBlockH = partLines.length * lineH;
+      const pStartY = y + (rowH - pBlockH) / 2 + lineH * 0.8;
+      partLines.forEach((line, idx) => {
+        doc.text(line, x + 2, pStartY + idx * lineH);
+      });
+
+      if (!row.italic && assigneeLines.length > 0) {
+        doc.setFont('helvetica', 'normal');
+        const aBlockH = assigneeLines.length * lineH;
+        const aStartY = y + (rowH - aBlockH) / 2 + lineH * 0.8;
+        assigneeLines.forEach((line, idx) => {
+          doc.text(line, x + colPartW + 2, aStartY + idx * lineH);
+        });
+      }
+
+      if (!row.italic && helperLines.length > 0) {
+        doc.setFont('helvetica', 'normal');
+        const hBlockH = helperLines.length * lineH;
+        const hStartY = y + (rowH - hBlockH) / 2 + lineH * 0.8;
+        helperLines.forEach((line, idx) => {
+          doc.text(line, x + colPartW + colAssigneeW + 2, hStartY + idx * lineH);
+        });
+      }
+
+      y += rowH;
+    });
+  });
+
+  return y;
+}
+
+function drawOfficialBoardPdf(
+  doc: jsPDF,
+  entries: BulletinEntry[],
+  uid: string
+) {
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const tableW = pageW - marginX * 2;
+
+  entries.forEach((entry, idx) => {
+    if (idx > 0) doc.addPage();
+    const data = buildOfficialBoardData(entry.workbook, entry.schedule, uid);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(data.congregationHeader, pageW / 2, 13.5, { align: 'center' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.6);
+    doc.setTextColor(15, 118, 110);
+    doc.text(data.subtitle, pageW / 2, 19.2, { align: 'center' });
+
+    const totalRowsCount =
+      data.midweekSections.reduce((acc, s) => acc + s.rows.length, 0) +
+      data.weekendSections.reduce((acc, s) => acc + s.rows.length, 0);
+    const compact = totalRowsCount > 21;
+
+    let cursorY = drawOfficialBoardTable(
+      doc,
+      'REUNIÃO VIDA E MINISTÉRIO CRISTÃO (MEIO DE SEMANA)',
+      data.midweekSections,
+      marginX,
+      26.5,
+      tableW,
+      compact
+    );
+
+    cursorY += compact ? 6.5 : 8.5;
+
+    if (cursorY > pageH - 85) {
+      doc.addPage();
+      cursorY = 16;
+    }
+
+    drawOfficialBoardTable(
+      doc,
+      'REUNIÃO DE FIM DE SEMANA (DISCURSO PÚBLICO E ESTUDO DE A SENTINELA)',
+      data.weekendSections,
+      marginX,
+      cursorY,
+      tableW,
+      compact
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Congregação José dos Reis — Designações ${data.footerRange} — pág. ${idx + 1} de ${entries.length}`,
+      pageW / 2,
+      pageH - 7,
+      { align: 'center' }
+    );
+  });
+}
+
+export function createBulletinPdfDocument(
   entries: BulletinEntry[],
   options: BulletinPdfOptions
-): string {
+): { doc: jsPDF; fileName: string } | null {
   const validEntries = entries.filter((e) => Boolean(e.workbook));
-  if (validEntries.length === 0) return '';
+  if (validEntries.length === 0) return null;
 
   const uid = options.uid || 'pdf';
+
+  if (options.mode === 'official_board') {
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
+    drawOfficialBoardPdf(doc, validEntries, uid);
+    const suffix =
+      validEntries.length === 1
+        ? `${validEntries[0].workbook.weekId}_JR32078`
+        : `${validEntries.length}_Semanas_JR32078`;
+    return { doc, fileName: `Designacoes_${suffix}.pdf` };
+  }
 
   if (options.mode === 'ministry_sheet') {
     const doc = new jsPDF({
@@ -583,9 +1057,7 @@ export function generateBulletinBoardPdf(
       validEntries.length === 1
         ? validEntries[0].workbook.weekId
         : `${validEntries.length}_Semanas`;
-    const fileName = `Designacoes_Ministerio_${suffix}.pdf`;
-    doc.save(fileName);
-    return fileName;
+    return { doc, fileName: `Designacoes_Ministerio_${suffix}.pdf` };
   }
 
   if (options.mode === 'thursday_sunday') {
@@ -638,9 +1110,7 @@ export function generateBulletinBoardPdf(
       validEntries.length === 1
         ? validEntries[0].workbook.weekId
         : `${validEntries.length}_Semanas`;
-    const fileName = `Quadro_Quinta_Domingo_${suffix}.pdf`;
-    doc.save(fileName);
-    return fileName;
+    return { doc, fileName: `Quadro_Quinta_Domingo_${suffix}.pdf` };
   }
 
   // thursday_full
@@ -689,9 +1159,7 @@ export function generateBulletinBoardPdf(
       false,
       0.44
     );
-    const fileName = `Quadro_Completo_${validEntries[0].workbook.weekId}.pdf`;
-    doc.save(fileName);
-    return fileName;
+    return { doc, fileName: `Quadro_Completo_${validEntries[0].workbook.weekId}.pdf` };
   }
 
   const totalPages = Math.ceil(validEntries.length / 2);
@@ -731,9 +1199,84 @@ export function generateBulletinBoardPdf(
     }
   }
 
-  const fileName = `Quadro_Completo_${validEntries.length}_Semanas.pdf`;
-  doc.save(fileName);
-  return fileName;
+  return { doc, fileName: `Quadro_Completo_${validEntries.length}_Semanas.pdf` };
+}
+
+export function generateBulletinBoardPdf(
+  entries: BulletinEntry[],
+  options: BulletinPdfOptions
+): string {
+  const built = createBulletinPdfDocument(entries, options);
+  if (!built) return '';
+  built.doc.save(built.fileName);
+  return built.fileName;
+}
+
+export async function shareBulletinBoardPdf(
+  entries: BulletinEntry[],
+  options: BulletinPdfOptions
+): Promise<{ status: 'shared' | 'downloaded' | 'cancelled' | 'error'; fileName: string }> {
+  const built = createBulletinPdfDocument(entries, options);
+  if (!built) return { status: 'error', fileName: '' };
+
+  const blob = built.doc.output('blob');
+  const file = new File([blob], built.fileName, { type: 'application/pdf' });
+
+  const nav = navigator as Navigator & {
+    canShare?: (data?: ShareData) => boolean;
+  };
+  if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+    try {
+      await nav.share({
+        title: 'Quadro de Designações — Congregação José dos Reis',
+        text: 'Segue o PDF atualizado das designações da semana.',
+        files: [file],
+      });
+      return { status: 'shared', fileName: built.fileName };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        return { status: 'cancelled', fileName: built.fileName };
+      }
+    }
+  }
+
+  built.doc.save(built.fileName);
+  return { status: 'downloaded', fileName: built.fileName };
+}
+
+export function printBulletinBoardPdf(
+  entries: BulletinEntry[],
+  options: BulletinPdfOptions
+): string {
+  const built = createBulletinPdfDocument(entries, options);
+  if (!built) return '';
+
+  try {
+    const blobUrl = built.doc.output('bloburl');
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.src = String(blobUrl);
+    document.body.appendChild(iframe);
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        built.doc.save(built.fileName);
+      }
+      setTimeout(() => {
+        iframe.remove();
+      }, 60000);
+    };
+  } catch {
+    built.doc.save(built.fileName);
+  }
+  return built.fileName;
 }
 
 export interface AssignmentSlipData {

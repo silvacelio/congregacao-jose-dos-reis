@@ -16,6 +16,7 @@ import {
   Printer,
   Save,
   Send,
+  Share2,
   Trash2,
   UserPlus,
   X,
@@ -47,6 +48,7 @@ import {
 import {
   AssignmentSlipData,
   buildMinistrySheetBlock,
+  buildOfficialBoardData,
   buildSundayRows,
   buildThursdayRows,
   BulletinPdfMode,
@@ -56,6 +58,8 @@ import {
   generateBulletinBoardPdf,
   getEffectiveSundayIso,
   getEffectiveThursdayIso,
+  printBulletinBoardPdf,
+  shareBulletinBoardPdf,
 } from '../utils/bulletinPdf';
 
 interface ScheduleViewProps {
@@ -112,9 +116,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [publishingWeek, setPublishingWeek] = useState(false);
   const [syncingRoster, setSyncingRoster] = useState(false);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
-  const [pdfMode, setPdfMode] = useState<BulletinPdfMode>('thursday_sunday');
+  const [pdfMode, setPdfMode] = useState<BulletinPdfMode>('official_board');
   const [pdfScope, setPdfScope] = useState<'current' | 'all'>('current');
   const [pdfDownloadedName, setPdfDownloadedName] = useState<string | null>(null);
+  const [pdfStatusMsg, setPdfStatusMsg] = useState<string | null>(null);
   const [slipsModalOpen, setSlipsModalOpen] = useState(false);
   const [slipsDownloadedName, setSlipsDownloadedName] = useState<string | null>(null);
   const [sortByRotation, setSortByRotation] = useState(true);
@@ -578,6 +583,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 type="button"
                 onClick={() => {
                   setPdfDownloadedName(null);
+                  setPdfStatusMsg(null);
                   setPdfScope('current');
                   setPdfModalOpen(true);
                 }}
@@ -3286,15 +3292,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   {(
                     [
-                      { id: 'thursday_sunday', label: 'Quinta + Domingo (Modelo Foto 1)' },
-                      { id: 'ministry_sheet', label: 'Faça Seu Melhor no Ministério (Modelo Foto 2)' },
+                      { id: 'official_board', label: 'Quadro Oficial (Padrão Nº 32078)' },
+                      { id: 'thursday_sunday', label: 'Quinta + Domingo (Colorido)' },
+                      { id: 'ministry_sheet', label: 'Faça Seu Melhor no Ministério' },
                       { id: 'thursday_full', label: 'Quinta Completo' },
                     ] as { id: BulletinPdfMode; label: string }[]
                   ).map((m) => (
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setPdfMode(m.id)}
+                      onClick={() => {
+                        setPdfMode(m.id);
+                        setPdfStatusMsg(null);
+                      }}
                       className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                         pdfMode === m.id
                           ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
@@ -3335,7 +3345,104 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </div>
 
               <div className="p-5 sm:p-6 overflow-y-auto space-y-5 bg-slate-100/80 dark:bg-slate-950/60">
-                {pdfMode === 'ministry_sheet' ? (
+                {pdfMode === 'official_board' ? (
+                  <div className="space-y-6">
+                    {availableEntries.map((entry, idx) => {
+                      const data = buildOfficialBoardData(entry.workbook, entry.schedule, uid);
+                      return (
+                        <div
+                          key={entry.workbook.weekId}
+                          className="max-w-4xl mx-auto bg-white p-5 sm:p-7 shadow-sm border border-slate-300 text-slate-900 space-y-5 overflow-x-auto"
+                        >
+                          <div className="text-center space-y-1">
+                            <p className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900">
+                              {data.congregationHeader}
+                            </p>
+                            <p className="text-xs sm:text-sm font-bold text-[#0f766e]">
+                              {data.subtitle}
+                            </p>
+                          </div>
+
+                          {[
+                            {
+                              heading: 'REUNIÃO VIDA E MINISTÉRIO CRISTÃO (MEIO DE SEMANA)',
+                              sections: data.midweekSections,
+                            },
+                            {
+                              heading:
+                                'REUNIÃO DE FIM DE SEMANA (DISCURSO PÚBLICO E ESTUDO DE A SENTINELA)',
+                              sections: data.weekendSections,
+                            },
+                          ].map((block) => (
+                            <div key={block.heading} className="space-y-1.5">
+                              <h4 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                                {block.heading}
+                              </h4>
+                              <table className="w-full border-collapse text-xs text-slate-800">
+                                <thead>
+                                  <tr className="bg-[#0f766e] text-white">
+                                    <th className="border border-slate-300 px-2.5 py-1.5 text-left font-bold w-[52%]">
+                                      Parte
+                                    </th>
+                                    <th className="border border-slate-300 px-2.5 py-1.5 text-left font-bold w-[25%]">
+                                      Designado
+                                    </th>
+                                    <th className="border border-slate-300 px-2.5 py-1.5 text-left font-bold w-[23%]">
+                                      Ajudante
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {block.sections.map((sec) => (
+                                    <React.Fragment key={sec.title}>
+                                      <tr className="bg-[#ccebe6]">
+                                        <td
+                                          colSpan={3}
+                                          className="border border-slate-300 px-2.5 py-1 font-extrabold text-[#115e59]"
+                                        >
+                                          {sec.title}
+                                        </td>
+                                      </tr>
+                                      {sec.rows.map((row, rIdx) => (
+                                        <tr key={`${sec.title}-${rIdx}`} className="bg-white">
+                                          {row.italic ? (
+                                            <td
+                                              colSpan={3}
+                                              className="border border-slate-300 px-2.5 py-1.5 italic text-slate-700"
+                                            >
+                                              {row.part}
+                                            </td>
+                                          ) : (
+                                            <>
+                                              <td className="border border-slate-300 px-2.5 py-1.5">
+                                                {row.part}
+                                              </td>
+                                              <td className="border border-slate-300 px-2.5 py-1.5 font-medium text-slate-900">
+                                                {row.assignee}
+                                              </td>
+                                              <td className="border border-slate-300 px-2.5 py-1.5 font-medium text-slate-900">
+                                                {row.helper}
+                                              </td>
+                                            </>
+                                          )}
+                                        </tr>
+                                      ))}
+                                    </React.Fragment>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ))}
+
+                          <p className="text-center text-[11px] text-slate-500 pt-1">
+                            Congregação José dos Reis — Designações {data.footerRange} — pág.{' '}
+                            {idx + 1} de {availableEntries.length}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : pdfMode === 'ministry_sheet' ? (
                   <div className="max-w-3xl mx-auto bg-white p-3 sm:p-4 shadow-sm border border-slate-300 space-y-3 overflow-x-auto text-slate-950">
                     <div className="border-2 border-slate-900 text-center">
                       <div className="py-1.5 px-3 font-extrabold text-sm border-b-2 border-slate-900">
@@ -3525,15 +3632,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   </div>
                 )}
 
-                {pdfDownloadedName && (
+                {(pdfDownloadedName || pdfStatusMsg) && (
                   <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 text-sm font-medium flex items-center justify-center gap-2">
                     <Check className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <span>PDF baixado ({pdfDownloadedName}). Pronto para imprimir e colar no quadro!</span>
+                    <span>
+                      {pdfStatusMsg ||
+                        `PDF baixado (${pdfDownloadedName}). Pronto para imprimir e colar no quadro!`}
+                    </span>
                   </div>
                 )}
               </div>
 
-              <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row gap-3">
+              <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -3541,17 +3651,57 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       mode: pdfMode,
                       uid,
                     });
-                    if (name) setPdfDownloadedName(name);
+                    if (name) {
+                      setPdfDownloadedName(name);
+                      setPdfStatusMsg(null);
+                    }
                   }}
-                  className="flex-1 min-h-[48px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 min-w-[180px] min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <FileDown className="w-5 h-5" />
-                  <span>Baixar PDF para Imprimir (.pdf)</span>
+                  <FileDown className="w-4 h-4 shrink-0" />
+                  <span>Baixar PDF (.pdf)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await shareBulletinBoardPdf(availableEntries, {
+                      mode: pdfMode,
+                      uid,
+                    });
+                    if (res.status === 'shared') {
+                      setPdfStatusMsg(`PDF (${res.fileName}) compartilhado!`);
+                    } else if (res.status === 'downloaded') {
+                      setPdfDownloadedName(res.fileName);
+                      setPdfStatusMsg(
+                        `PDF baixado (${res.fileName}) — envie o arquivo diretamente no grupo do WhatsApp!`
+                      );
+                    }
+                  }}
+                  className="min-h-[48px] px-4 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  <span>Enviar p/ WhatsApp (PDF)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = printBulletinBoardPdf(availableEntries, {
+                      mode: pdfMode,
+                      uid,
+                    });
+                    if (name) {
+                      setPdfStatusMsg(`Janela de impressão aberta para ${name}.`);
+                    }
+                  }}
+                  className="min-h-[48px] px-4 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>Imprimir</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setPdfModalOpen(false)}
-                  className="min-h-[48px] px-6 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-medium text-sm cursor-pointer"
+                  className="min-h-[48px] px-5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-medium text-sm cursor-pointer"
                 >
                   Fechar
                 </button>
