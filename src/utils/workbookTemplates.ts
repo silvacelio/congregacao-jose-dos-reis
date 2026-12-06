@@ -25,7 +25,7 @@ export function getMondayIso(date: Date = new Date()): string {
   return formatLocalIsoDate(d);
 }
 
-function addDaysIso(isoDate: string, days: number): string {
+export function addDaysIso(isoDate: string, days: number): string {
   const parts = isoDate.split('-').map(Number);
   if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
   const d = new Date(parts[0], parts[1] - 1, parts[2]);
@@ -39,15 +39,20 @@ export function getNextAvailableWeekStartDate(
   anchorStartDate?: string
 ): string {
   const existingSet = new Set([...existingWeekIds, ...existingStartDates]);
+  const todayMonday = getMondayIso(new Date());
   const validDates = [...existingStartDates, ...(anchorStartDate ? [anchorStartDate] : [])]
     .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     .sort((a, b) => b.localeCompare(a));
 
   if (validDates.length === 0) {
-    return getMondayIso(new Date());
+    return todayMonday;
   }
 
   let candidate = validDates[0];
+  if (todayMonday > candidate && !existingSet.has(todayMonday)) {
+    return todayMonday;
+  }
+
   for (let attempt = 0; attempt < 104; attempt++) {
     candidate = addDaysIso(candidate, 7);
     if (!existingSet.has(candidate)) {
@@ -55,6 +60,27 @@ export function getNextAvailableWeekStartDate(
     }
   }
   return candidate;
+}
+
+export function findCurrentWeekIndex(weeks: WeekWorkbook[]): number {
+  if (weeks.length === 0) return 0;
+  const todayMonday = getMondayIso(new Date());
+  const exactIdx = weeks.findIndex(
+    (w) => w.startDate === todayMonday || w.weekId === todayMonday
+  );
+  if (exactIdx >= 0) return exactIdx;
+
+  // weeks is sorted newest-first (descending startDate).
+  // Pick the earliest upcoming week >= todayMonday if any exist.
+  let earliestUpcomingIdx = -1;
+  for (let i = 0; i < weeks.length; i++) {
+    if (weeks[i].startDate >= todayMonday) {
+      earliestUpcomingIdx = i;
+    }
+  }
+  if (earliestUpcomingIdx >= 0) return earliestUpcomingIdx;
+
+  return 0;
 }
 
 export function getThursdayAndSundayIso(startDate: string): {
@@ -378,6 +404,38 @@ export function duplicateWeekForNextWeek(
   };
 
   return { workbook: nextWorkbook, schedule: nextSchedule };
+}
+
+export function createBlankUpcomingWeeks(
+  count: number,
+  existingWeekIds: string[],
+  existingStartDates: string[],
+  updatedBy: string
+): {
+  workbook: Omit<WeekWorkbook, 'createdAt' | 'updatedAt'>;
+  schedule: Omit<WeekSchedule, 'createdAt' | 'updatedAt'>;
+}[] {
+  const ids = [...existingWeekIds];
+  const starts = [...existingStartDates];
+  const results: {
+    workbook: Omit<WeekWorkbook, 'createdAt' | 'updatedAt'>;
+    schedule: Omit<WeekSchedule, 'createdAt' | 'updatedAt'>;
+  }[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const iso = getNextAvailableWeekStartDate(ids, starts);
+    const label = formatWeekLabelFromDate(iso);
+    const wb = createBlankWorkbook(iso, label, updatedBy);
+    const sched = createBlankScheduleFromWorkbook(
+      { ...wb, createdAt: null, updatedAt: null },
+      updatedBy
+    );
+    results.push({ workbook: wb, schedule: sched });
+    ids.push(wb.weekId);
+    starts.push(wb.startDate);
+  }
+
+  return results;
 }
 
 export function countScheduleFilled(

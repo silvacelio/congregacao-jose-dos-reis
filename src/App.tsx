@@ -60,7 +60,9 @@ import {
 } from './types';
 import {
   createBlankScheduleFromWorkbook,
+  createBlankUpcomingWeeks,
   duplicateWeekForNextWeek,
+  findCurrentWeekIndex,
   getInitialParticipantsSeed,
   getInitialWorkbookSeed,
   OFFICIAL_ELDERS,
@@ -506,9 +508,9 @@ function AppContent() {
 
   const selectedWeekIndex = useMemo(() => {
     if (weeks.length === 0) return 0;
-    if (!selectedWeekId) return 0;
+    if (!selectedWeekId) return findCurrentWeekIndex(weeks);
     const idx = weeks.findIndex((w) => w.weekId === selectedWeekId);
-    return idx >= 0 ? idx : 0;
+    return idx >= 0 ? idx : findCurrentWeekIndex(weeks);
   }, [weeks, selectedWeekId]);
 
   const handleSelectWeekIndex = (idx: number) => {
@@ -857,6 +859,17 @@ function AppContent() {
         batch.set(schedRef, payload);
       } else {
         batch.update(schedRef, payload);
+      }
+
+      if (publishNow) {
+        const weekRef = doc(db, 'weeks', safeWeekId);
+        const weekSnap = await getDoc(weekRef);
+        if (weekSnap.exists() && weekSnap.data().status !== 'publicada') {
+          batch.update(weekRef, {
+            status: 'publicada',
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       if (publishNow) {
@@ -1441,6 +1454,41 @@ function AppContent() {
     }
   };
 
+  const handleCreateUpcomingWeeks = async (count: 1 | 4) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const created = createBlankUpcomingWeeks(
+        count,
+        weeks.map((w) => w.weekId),
+        weeks.map((w) => w.startDate),
+        firebaseUser.uid
+      );
+      if (created.length === 0) return;
+      const batch = writeBatch(db);
+      for (const item of created) {
+        batch.set(doc(db, 'weeks', item.workbook.weekId), {
+          ...item.workbook,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'schedules', item.schedule.weekId), {
+          ...item.schedule,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      setSelectedWeekId(created[0].workbook.weekId);
+      showToast(
+        created.length === 1
+          ? `Semana ${created[0].workbook.weekLabel} criada com designações em branco.`
+          : `${created.length} semanas seguintes criadas prontas para designações.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'weeks');
+    }
+  };
+
   const handleDeleteWeek = async (weekId: string) => {
     if (!firebaseUser || !isElder) return;
     try {
@@ -1887,6 +1935,7 @@ function AppContent() {
             onSaveSchedule={handleSaveSchedule}
             onDeleteSchedule={handleDeleteSchedule}
             onDuplicateNextWeek={handleDuplicateNextWeek}
+            onCreateUpcomingWeeks={handleCreateUpcomingWeeks}
             onSyncOfficialRoster={() => handleSyncOfficialRoster(false)}
           />
         )}

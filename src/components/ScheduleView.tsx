@@ -4,6 +4,8 @@ import {
   Calendar,
   CalendarPlus,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Copy,
   Edit3,
@@ -31,12 +33,14 @@ import {
   CATEGORY_LABELS,
   countScheduleFilled,
   createBlankSundayMeeting,
+  findCurrentWeekIndex,
   formatMonthYearUpper,
   formatRotationMeta,
   formatScheduleForWhatsApp,
   formatShortDate,
   getAssignedIdsInSchedule,
   getAssignedNamesInSchedule,
+  getMondayIso,
   sortParticipantsForRotation,
   syncScheduleWithWorkbook,
 } from '../utils/workbookTemplates';
@@ -74,6 +78,7 @@ interface ScheduleViewProps {
   ) => Promise<void>;
   onDeleteSchedule: (weekId: string) => Promise<void>;
   onDuplicateNextWeek?: (workbook: WeekWorkbook) => Promise<void>;
+  onCreateUpcomingWeeks?: (count: 1 | 4) => Promise<void>;
   onSyncOfficialRoster?: () => Promise<void>;
 }
 
@@ -95,6 +100,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   onSaveSchedule,
   onDeleteSchedule,
   onDuplicateNextWeek,
+  onCreateUpcomingWeeks,
   onSyncOfficialRoster,
 }) => {
   const [filterMode, setFilterMode] = useState<FilterMode>('todos');
@@ -102,6 +108,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const [editingSchedule, setEditingSchedule] = useState<Omit<WeekSchedule, 'createdAt' | 'updatedAt'> | null>(null);
   const [saving, setSaving] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
+  const [creatingUpcoming, setCreatingUpcoming] = useState<1 | 4 | null>(null);
+  const [publishingWeek, setPublishingWeek] = useState(false);
   const [syncingRoster, setSyncingRoster] = useState(false);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfMode, setPdfMode] = useState<BulletinPdfMode>('thursday_sunday');
@@ -634,6 +642,24 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     <span>{duplicating ? 'Duplicando...' : 'Duplicar p/ Próxima'}</span>
                   </button>
                 )}
+                {displaySchedule && (workbook.status === 'rascunho' || schedule?.status !== 'publicada') && (
+                  <button
+                    type="button"
+                    disabled={publishingWeek}
+                    onClick={async () => {
+                      setPublishingWeek(true);
+                      try {
+                        await onSaveSchedule(displaySchedule, true, !schedule);
+                      } finally {
+                        setPublishingWeek(false);
+                      }
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>{publishingWeek ? 'Publicando...' : 'Publicar Semana'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={openScheduleEditor}
@@ -658,41 +684,112 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
         </div>
 
-        {/* Active Week & History Selector */}
-        {weeks.length > 0 && workbook && (
-          <div className="mt-5 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <span className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0e6ba8] text-white text-sm font-semibold inline-flex items-center gap-2 self-start">
-              <span>{workbook.weekLabel}</span>
-              {workbook.status === 'rascunho' && (
-                <span className="text-xs font-normal opacity-90">(Rascunho)</span>
-              )}
-            </span>
-
-            {weeks.length > 1 && (
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="schedule-history-select"
-                  className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap"
+        {/* Active Week Navigation & Upcoming Weeks Bar */}
+        {weeks.length > 0 && workbook && (() => {
+          const todayMonday = getMondayIso(new Date());
+          const currentWeekIdx = findCurrentWeekIndex(weeks);
+          const isOnCurrentWeek = selectedWeekIndex === currentWeekIdx;
+          return (
+            <div className="mt-5 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedWeekIndex >= weeks.length - 1}
+                  onClick={() => onSelectWeekIndex(selectedWeekIndex + 1)}
+                  aria-label="Semana anterior"
+                  className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-medium inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
                 >
-                  Histórico:
-                </label>
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Anterior</span>
+                </button>
+
                 <select
-                  id="schedule-history-select"
+                  aria-label="Selecionar semana da escala"
                   value={selectedWeekIndex}
                   onChange={(e) => onSelectWeekIndex(Number(e.target.value))}
-                  className="min-h-[40px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-800 dark:text-slate-100 cursor-pointer"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#0e6ba8] text-white text-sm font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3898d4]"
                 >
-                  {weeks.map((w, idx) => (
-                    <option key={w.weekId} value={idx}>
-                      {w.weekLabel}
-                      {w.status === 'rascunho' ? ' (Rascunho)' : ''}
-                    </option>
-                  ))}
+                  {weeks.map((w, idx) => {
+                    const isThisWeek = w.startDate === todayMonday || w.weekId === todayMonday;
+                    return (
+                      <option
+                        key={w.weekId}
+                        value={idx}
+                        className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                      >
+                        {w.weekLabel}
+                        {isThisWeek ? ' (Semana Atual)' : ''}
+                        {w.status === 'rascunho' ? ' · Rascunho' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
+
+                <button
+                  type="button"
+                  disabled={selectedWeekIndex <= 0}
+                  onClick={() => onSelectWeekIndex(selectedWeekIndex - 1)}
+                  aria-label="Próxima semana"
+                  className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-medium inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                >
+                  <span>Próxima</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+
+                {!isOnCurrentWeek && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectWeekIndex(currentWeekIdx)}
+                    className="min-h-[40px] px-3 rounded-xl bg-[#0e6ba8]/10 hover:bg-[#0e6ba8]/20 text-[#0e6ba8] dark:text-[#64b5e8] text-xs font-semibold cursor-pointer"
+                  >
+                    Ir p/ Semana Atual
+                  </button>
+                )}
               </div>
-            )}
-          </div>
-        )}
+
+              {isElder && onCreateUpcomingWeeks && !easyReadMode && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={creatingUpcoming !== null}
+                    onClick={async () => {
+                      setCreatingUpcoming(1);
+                      try {
+                        await onCreateUpcomingWeeks(1);
+                      } finally {
+                        setCreatingUpcoming(null);
+                      }
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-600/25 text-emerald-700 dark:text-emerald-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <CalendarPlus className="w-4 h-4 shrink-0" />
+                    <span>
+                      {creatingUpcoming === 1 ? 'Criando...' : '+ Próxima Semana (Limpa)'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={creatingUpcoming !== null}
+                    onClick={async () => {
+                      setCreatingUpcoming(4);
+                      try {
+                        await onCreateUpcomingWeeks(4);
+                      } finally {
+                        setCreatingUpcoming(null);
+                      }
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Calendar className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec] shrink-0" />
+                    <span>
+                      {creatingUpcoming === 4 ? 'Gerando...' : '+ Gerar 4 Semanas'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Filter Controls */}
         {!easyReadMode && (
