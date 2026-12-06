@@ -81,6 +81,7 @@ import { ServiceReportsTab } from './components/ServiceReportsTab';
 import { OradoresTab } from './components/OradoresTab';
 import { CircuitVisitSavePayload } from './components/CircuitVisitReportTab';
 import { PortalSelectorModal } from './components/PortalSelectorModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 const BOOTSTRAPPED_ELDER_EMAILS = new Set([
   'silvaevangcelio@gmail.com',
@@ -1774,6 +1775,7 @@ function AppContent() {
           onSignInForReports={handleSignInForReports}
           onCreateAccount={handleCreateAccount}
         />
+        <OfflineIndicator />
       </div>
     );
   }
@@ -1826,6 +1828,7 @@ function AppContent() {
 
           {/* Zone 3: Single Primary Action on Desktop / Quick Accessibility Pair on Mobile */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="compact" />
             <button
               type="button"
               onClick={() => handleChangeFontScale(nextFontScale())}
@@ -2057,6 +2060,8 @@ function AppContent() {
         }}
         onOpenExternalPortal={dismissPortalSelector}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

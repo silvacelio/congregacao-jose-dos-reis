@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookOpen, FileSpreadsheet, Moon, Sun, Type, X } from 'lucide-react';
 import { FontScale, ThemeMode, UserRole } from '../types';
 import { PortalSelectorModal } from './PortalSelectorModal';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface WelcomeScreenProps {
   theme: ThemeMode;
@@ -60,8 +61,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   return (
     <div className="relative z-10 min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6 lg:px-8">
-      {/* Subtle Top Controls for Seniors (Font Size Segmented + Theme) */}
+      {/* Subtle Top Controls for Seniors (Font Size Segmented + Theme + Install) */}
       <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-end gap-2.5">
+        <PWAInstallButton variant="compact" />
         <div
           role="group"
           aria-label="Tamanho da letra"
