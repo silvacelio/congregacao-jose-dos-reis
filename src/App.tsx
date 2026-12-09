@@ -63,6 +63,7 @@ import {
   canonicalPublisherKey,
   createBlankScheduleFromWorkbook,
   createBlankUpcomingWeeks,
+  DEFAULT_FIELD_GROUP_NAMES,
   duplicateWeekForNextWeek,
   findCurrentWeekIndex,
   getInitialParticipantsSeed,
@@ -71,6 +72,7 @@ import {
   OFFICIAL_MINISTERIAL_SERVANTS,
   OFFICIAL_PUBLISHERS,
   PLACEHOLDER_SEED_NAMES,
+  resolveFieldGroupName,
 } from './utils/workbookTemplates';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { RiverBackground } from './components/RiverBackground';
@@ -164,6 +166,7 @@ function AppContent() {
   const [participantsLoaded, setParticipantsLoaded] = useState(false);
   const autoSyncedRef = useRef(false);
   const cleanedBibleReadingTitleRef = useRef(false);
+  const migratedFieldGroupNamesRef = useRef(false);
 
   const pendingRegRef = useRef<{
     displayName: string;
@@ -1401,6 +1404,37 @@ function AppContent() {
     }
   }, [authReady, firebaseUser, isElder, participantsLoaded, participants]);
 
+  // Auto-upgrade legacy generic "Grupo 1..5" names to official congregation group names
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isElder || fieldGroups.length === 0) return;
+    if (migratedFieldGroupNamesRef.current) return;
+    const toUpgrade = fieldGroups.filter(
+      (g) =>
+        g.groupNumber >= 1 &&
+        g.groupNumber <= 5 &&
+        g.name.trim() === `Grupo ${g.groupNumber}` &&
+        Boolean(DEFAULT_FIELD_GROUP_NAMES[g.groupNumber])
+    );
+    if (toUpgrade.length === 0) return;
+
+    migratedFieldGroupNamesRef.current = true;
+    void (async () => {
+      try {
+        const batch = writeBatch(db);
+        for (const g of toUpgrade) {
+          batch.update(doc(db, 'fieldGroups', g.groupId), {
+            name: DEFAULT_FIELD_GROUP_NAMES[g.groupNumber],
+            updatedBy: firebaseUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } catch (err) {
+        console.error('Erro ao atualizar nomes padrão dos 5 grupos:', err);
+      }
+    })();
+  }, [authReady, firebaseUser, isElder, fieldGroups]);
+
   // Clean accidental text from part titles/references if present in Firestore
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || weeks.length === 0) return;
@@ -1859,10 +1893,8 @@ function AppContent() {
         const groupId = `grupo-${item.groupNumber}`;
         const existing = existingById.get(groupId);
         const ref = doc(db, 'fieldGroups', groupId);
-        const cleanName =
-          item.name.trim().length >= 2
-            ? item.name.trim().slice(0, 80)
-            : `Grupo ${item.groupNumber}`;
+        const resolved = resolveFieldGroupName(item.groupNumber, item.name);
+        const cleanName = resolved.length >= 2 ? resolved.slice(0, 80) : `Grupo ${item.groupNumber}`;
         batch.set(ref, {
           groupId,
           groupNumber: item.groupNumber,

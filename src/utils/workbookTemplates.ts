@@ -175,6 +175,22 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   publicador: 'Publicador',
 };
 
+export const DEFAULT_FIELD_GROUP_NAMES: Record<number, string> = {
+  1: 'Salão do Reino 1',
+  2: 'Salão do Reino 2',
+  3: 'José dos Reis',
+  4: 'Fernão Cardim',
+  5: 'Mario Carpemther',
+};
+
+export function resolveFieldGroupName(groupNumber: number, savedName?: string): string {
+  const trimmed = savedName?.trim() || '';
+  if (!trimmed || trimmed === `Grupo ${groupNumber}`) {
+    return DEFAULT_FIELD_GROUP_NAMES[groupNumber] || `Grupo ${groupNumber}`;
+  }
+  return trimmed;
+}
+
 export const ALLOWED_PART_LABELS: Record<AllowedPartKey, string> = {
   presidente: 'Presidente',
   oracao: 'Oração',

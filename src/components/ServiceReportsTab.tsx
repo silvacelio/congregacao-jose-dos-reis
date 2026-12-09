@@ -21,11 +21,13 @@ import {
 import { FieldServiceGroup, Participant, ServiceReport } from '../types';
 import { EXTERNAL_REPORTS_PORTAL_URL } from './PortalSelectorModal';
 import {
+  DEFAULT_FIELD_GROUP_NAMES,
   OFFICIAL_ELDERS,
   OFFICIAL_MINISTERIAL_SERVANTS,
   OFFICIAL_PUBLISHERS,
   REGULAR_PIONEER_KEYS,
   canonicalPublisherKey,
+  resolveFieldGroupName,
 } from '../utils/workbookTemplates';
 
 interface ServiceReportsTabProps {
@@ -309,7 +311,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       const saved = byNum.get(num);
       return {
         groupNumber: num,
-        name: saved?.name?.trim() || `Grupo ${num}`,
+        name: resolveFieldGroupName(num, saved?.name),
         overseerName: saved?.overseerName?.trim() || '',
         assistantName: saved?.assistantName?.trim() || '',
         memberKeys: Array.isArray(saved?.memberKeys) ? saved.memberKeys : [],
@@ -527,7 +529,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const buildGroupWhatsAppMessage = (groupNum: number) => {
     const g = groupSummaries.find((item) => item.groupNumber === groupNum);
-    const groupTitle = g ? g.name : `Grupo ${groupNum}`;
+    const groupTitle = resolveFieldGroupName(groupNum, g?.name);
     const overseerNote = g?.overseerName ? ` (${g.overseerName})` : '';
     const link = buildReportLink(groupNum);
 
@@ -918,7 +920,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       ];
       const rows = filteredRosterRows.map((row) => [
         row.index,
-        row.groupNumber ? `Grupo ${row.groupNumber}` : 'Sem grupo',
+        row.groupNumber
+          ? `"${resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name || resolveFieldGroupName(row.groupNumber)}"`
+          : 'Sem grupo',
         `"${row.name}"`,
         `"${row.privilege}"`,
         trackingMonth,
@@ -1842,8 +1846,19 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                         <td className="py-2.5 px-2.5 text-slate-500 dark:text-slate-400">
                           {row.index}
                         </td>
-                        <td className="py-2.5 px-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {row.groupNumber ? `G${row.groupNumber}` : '—'}
+                        <td
+                          title={
+                            row.groupNumber
+                              ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)
+                                  ?.name || resolveFieldGroupName(row.groupNumber)
+                              : 'Sem grupo'
+                          }
+                          className="py-2.5 px-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap max-w-[140px] truncate"
+                        >
+                          {row.groupNumber
+                            ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name ||
+                              resolveFieldGroupName(row.groupNumber)
+                            : '—'}
                         </td>
                         <td className="py-2.5 px-2.5 font-semibold text-slate-900 dark:text-white">
                           {row.name}
@@ -2165,7 +2180,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                           prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
                         );
                       }}
-                      placeholder={`Grupo ${g.groupNumber}`}
+                      placeholder={DEFAULT_FIELD_GROUP_NAMES[g.groupNumber] || `Grupo ${g.groupNumber}`}
                       className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white"
                     />
                     <input
@@ -2253,6 +2268,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                             key={num}
                             type="button"
                             onClick={() => assignMemberToGroupDraft(entry.key, num)}
+                            title={
+                              groupDrafts.find((g) => g.groupNumber === num)?.name ||
+                              DEFAULT_FIELD_GROUP_NAMES[num]
+                            }
                             className={`min-h-[34px] min-w-[34px] px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                               currentGroup === num
                                 ? 'bg-emerald-600 text-white'
