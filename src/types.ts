@@ -16,7 +16,22 @@ export interface ServiceReport {
   isAuxiliaryPioneer: boolean;
   observations: string;
   status: 'unico' | 'duplicado';
+  secretaryReceived?: boolean;
+  receivedByName?: string;
+  receivedAt?: unknown;
   createdAt?: unknown;
+}
+
+export interface FieldServiceGroup {
+  groupId: string; // e.g. "grupo-1".."grupo-5"
+  groupNumber: number; // 1..5
+  name: string;
+  overseerName: string;
+  assistantName: string;
+  memberKeys: string[];
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface SpeakerAssignment {

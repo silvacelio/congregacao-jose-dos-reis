@@ -1,17 +1,24 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileSpreadsheet,
+  FolderCog,
+  Info,
+  MessageCircle,
   Plus,
   Search,
   Trash2,
+  Upload,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
-import { Participant, ServiceReport } from '../types';
+import { FieldServiceGroup, Participant, ServiceReport } from '../types';
 import { EXTERNAL_REPORTS_PORTAL_URL } from './PortalSelectorModal';
 import {
   OFFICIAL_ELDERS,
@@ -24,10 +31,27 @@ import {
 interface ServiceReportsTabProps {
   isElder: boolean;
   participants: Participant[];
+  participantPhones?: Record<string, string>;
+  onLoadParticipantPhone?: (participantId: string) => Promise<string>;
   reports: ServiceReport[];
+  fieldGroups: FieldServiceGroup[];
+  initialMonth?: string;
+  initialGroupNumber?: number;
   onSaveReport: (report: Omit<ServiceReport, 'id'>) => Promise<void>;
   onDeleteReport: (id: string) => Promise<void>;
+  onConfirmReports?: (reports: ServiceReport[], monthLabel: string) => Promise<void>;
+  onSaveFieldGroups: (
+    groups: Array<{
+      groupNumber: number;
+      name: string;
+      overseerName: string;
+      assistantName: string;
+      memberKeys: string[];
+    }>
+  ) => Promise<void>;
 }
+
+const PUBLIC_APP_ORIGIN = 'https://congregacao-jose-dos-reis.vercel.app';
 
 const MONTHS_LIST = [
   { value: '2026-09', label: 'Setembro de 2026' },
@@ -62,25 +86,112 @@ function getDefaultReportMonth(): string {
   return '2026-11';
 }
 
+function getSyncedAppBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host.includes('congregacao-jose-dos-reis')) {
+      return window.location.origin;
+    }
+  }
+  return PUBLIC_APP_ORIGIN;
+}
+
+function parseCsvLine(line: string, delimiter: ',' | ';'): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+function normalizeHeaderName(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function normalizeMonthValue(raw: string, fallbackMonth: string): string {
+  const clean = raw.trim();
+  if (/^[0-9]{4}-[0-9]{2}$/.test(clean)) return clean;
+  const brMatch = clean.match(/^([0-9]{2})\/([0-9]{4})$/);
+  if (brMatch) return `${brMatch[2]}-${brMatch[1]}`;
+  return fallbackMonth;
+}
+
+function parsePtBool(raw: string, defaultVal = true): boolean {
+  const norm = normalizeHeaderName(raw);
+  if (!norm || norm === '-' || norm === '—') return defaultVal;
+  if (['sim', 's', 'yes', 'y', 'true', '1', 'x'].includes(norm)) return true;
+  if (['nao', 'n', 'no', 'false', '0'].includes(norm)) return false;
+  return defaultVal;
+}
+
+function parseSafeNumber(raw: string): number {
+  const clean = raw.replace(',', '.').replace(/[^0-9.]/g, '');
+  const n = Number(clean);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
 type RosterPrivilege = 'Ancião' | 'Servo Ministerial' | 'Pioneiro Regular' | 'Publicador';
 type StatusFilter = 'todos' | 'recebidas' | 'pendentes';
 type ReviewViewTab = 'acompanhamento' | 'fila';
+type LinkTargetMode = 'synced_app' | 'external_portal';
 
 interface RosterEntry {
   key: string;
   name: string;
   privilege: RosterPrivilege;
   isRegularPioneer: boolean;
+  participantId?: string;
+}
+
+interface EditableGroupDraft {
+  groupNumber: number;
+  name: string;
+  overseerName: string;
+  assistantName: string;
+  memberKeys: string[];
 }
 
 export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   isElder,
   participants,
+  participantPhones = {},
+  onLoadParticipantPhone,
   reports,
+  fieldGroups,
+  initialMonth,
+  initialGroupNumber,
   onSaveReport,
   onDeleteReport,
+  onConfirmReports,
+  onSaveFieldGroups,
 }) => {
-  const defaultMonth = useMemo(() => getDefaultReportMonth(), []);
+  const defaultMonth = useMemo(() => {
+    if (initialMonth && MONTHS_LIST.some((m) => m.value === initialMonth)) {
+      return initialMonth;
+    }
+    return getDefaultReportMonth();
+  }, [initialMonth]);
+
   const [selectedMonth, setSelectedMonth] = useState<string>(defaultMonth);
   const [trackingMonth, setTrackingMonth] = useState<string>(defaultMonth);
 
@@ -97,11 +208,31 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const effectiveReviewTab: ReviewViewTab = isElder ? reviewTab : 'fila';
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
   const [privilegeFilter, setPrivilegeFilter] = useState<'todos' | RosterPrivilege>('todos');
+  const [groupFilter, setGroupFilter] = useState<'todos' | 'sem_grupo' | number>(
+    initialGroupNumber && initialGroupNumber >= 1 && initialGroupNumber <= 5
+      ? initialGroupNumber
+      : 'todos'
+  );
   const [filterMonth, setFilterMonth] = useState<string>('todos');
   const [searchTerm, setSearchTerm] = useState('');
 
+  // 5 Groups & WhatsApp reminder controls
+  const [linkTargetMode, setLinkTargetMode] = useState<LinkTargetMode>('synced_app');
+  const [includePendingNamesInMsg, setIncludePendingNamesInMsg] = useState<boolean>(true);
+  const [copiedGroupNum, setCopiedGroupNum] = useState<number | 'all' | null>(null);
+  const [showGroupEditor, setShowGroupEditor] = useState(false);
+  const [groupDrafts, setGroupDrafts] = useState<EditableGroupDraft[]>([]);
+  const [groupEditorSearch, setGroupEditorSearch] = useState('');
+  const [groupEditorFilter, setGroupEditorFilter] = useState<'todos' | 'sem_grupo' | number>(
+    'todos'
+  );
+  const [savingGroups, setSavingGroups] = useState(false);
+  const [confirmingReports, setConfirmingReports] = useState(false);
+  const [importingCsvMsg, setImportingCsvMsg] = useState<string | null>(null);
+
   const formCardRef = useRef<HTMLDivElement>(null);
   const hoursInputRef = useRef<HTMLInputElement>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
 
   const canonicalRoster = useMemo<RosterEntry[]>(() => {
     const activeFromDb = participants.filter((p) => p.active);
@@ -128,6 +259,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           name: p.name.trim(),
           privilege,
           isRegularPioneer,
+          participantId: p.id,
         });
       }
     } else {
@@ -170,6 +302,33 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     );
   }, [participants]);
 
+  // Normalized 5 groups (always 1..5, merging Firestore saved data)
+  const resolvedGroups = useMemo<EditableGroupDraft[]>(() => {
+    const byNum = new Map(fieldGroups.map((g) => [g.groupNumber, g]));
+    return [1, 2, 3, 4, 5].map((num) => {
+      const saved = byNum.get(num);
+      return {
+        groupNumber: num,
+        name: saved?.name?.trim() || `Grupo ${num}`,
+        overseerName: saved?.overseerName?.trim() || '',
+        assistantName: saved?.assistantName?.trim() || '',
+        memberKeys: Array.isArray(saved?.memberKeys) ? saved.memberKeys : [],
+      };
+    });
+  }, [fieldGroups]);
+
+  const publisherGroupMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of resolvedGroups) {
+      for (const key of g.memberKeys) {
+        if (!map.has(key)) {
+          map.set(key, g.groupNumber);
+        }
+      }
+    }
+    return map;
+  }, [resolvedGroups]);
+
   const normalizedPublisherKey = canonicalPublisherKey(publisherName);
 
   const existingDuplicate = useMemo(() => {
@@ -200,6 +359,22 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     [reports, reportCounts]
   );
 
+  // Months that actually have reports stored in shared Firestore
+  const activeMonthsSummary = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of reports) {
+      if (!r.month) continue;
+      map.set(r.month, (map.get(r.month) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([month, count]) => ({
+        month,
+        count,
+        label: MONTHS_LIST.find((m) => m.value === month)?.label ?? month,
+      }));
+  }, [reports]);
+
   const monthReports = useMemo(
     () => reports.filter((r) => r.month === trackingMonth),
     [reports, trackingMonth]
@@ -221,16 +396,33 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     return canonicalRoster.map((entry, idx) => {
       const matched = reportsByPublisherKey.get(entry.key) ?? [];
       const latestReport = matched[matched.length - 1] ?? null;
+      const groupNumber = publisherGroupMap.get(entry.key) ?? null;
       return {
         index: idx + 1,
         ...entry,
+        groupNumber,
         matchedReports: matched,
         latestReport,
         received: matched.length > 0,
         hasDuplicate: matched.length > 1 || matched.some((r) => r.status === 'duplicado'),
       };
     });
-  }, [canonicalRoster, reportsByPublisherKey]);
+  }, [canonicalRoster, reportsByPublisherKey, publisherGroupMap]);
+
+  const groupSummaries = useMemo(() => {
+    return resolvedGroups.map((g) => {
+      const members = rosterRows.filter((r) => r.groupNumber === g.groupNumber);
+      const received = members.filter((r) => r.received);
+      const pending = members.filter((r) => !r.received);
+      return {
+        ...g,
+        total: members.length,
+        receivedCount: received.length,
+        pendingCount: pending.length,
+        pendingNames: pending.map((p) => p.name),
+      };
+    });
+  }, [resolvedGroups, rosterRows]);
 
   const stats = useMemo(() => {
     const totalRegistered = rosterRows.length;
@@ -280,12 +472,14 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       if (statusFilter === 'recebidas' && !row.received) return false;
       if (statusFilter === 'pendentes' && row.received) return false;
       if (privilegeFilter !== 'todos' && row.privilege !== privilegeFilter) return false;
+      if (groupFilter === 'sem_grupo' && row.groupNumber !== null) return false;
+      if (typeof groupFilter === 'number' && row.groupNumber !== groupFilter) return false;
       if (q && !row.name.toLowerCase().includes(q) && !row.privilege.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [rosterRows, statusFilter, privilegeFilter, searchTerm]);
+  }, [rosterRows, statusFilter, privilegeFilter, groupFilter, searchTerm]);
 
   const filteredReports = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -300,6 +494,362 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const trackingMonthLabel =
     MONTHS_LIST.find((m) => m.value === trackingMonth)?.label ?? trackingMonth;
+
+  const unconfirmedMonthReports = useMemo(
+    () => monthReports.filter((r) => !r.secretaryReceived),
+    [monthReports]
+  );
+
+  const unconfirmedFilteredReports = useMemo(
+    () => filteredReports.filter((r) => !r.secretaryReceived),
+    [filteredReports]
+  );
+
+  const myConfirmedReportsCount = useMemo(
+    () => reports.filter((r) => Boolean(r.secretaryReceived)).length,
+    [reports]
+  );
+
+  const buildReportLink = (groupNum?: number) => {
+    if (linkTargetMode === 'external_portal') {
+      return EXTERNAL_REPORTS_PORTAL_URL;
+    }
+    const base = getSyncedAppBaseUrl();
+    const params = new URLSearchParams({
+      tab: 'relatorios',
+      mes: trackingMonth,
+    });
+    if (groupNum) {
+      params.set('grupo', String(groupNum));
+    }
+    return `${base}/?${params.toString()}`;
+  };
+
+  const buildGroupWhatsAppMessage = (groupNum: number) => {
+    const g = groupSummaries.find((item) => item.groupNumber === groupNum);
+    const groupTitle = g ? g.name : `Grupo ${groupNum}`;
+    const overseerNote = g?.overseerName ? ` (${g.overseerName})` : '';
+    const link = buildReportLink(groupNum);
+
+    const lines: string[] = [
+      `Olá, irmãos do *${groupTitle}*${overseerNote}!`,
+      ``,
+      `Lembrete carinhoso para o envio do *Relatório de Serviço de Campo* referente a *${trackingMonthLabel}*.`,
+      ``,
+      `Toque no link abaixo para enviar seu relatório:`,
+      link,
+    ];
+
+    if (includePendingNamesInMsg && g && g.total > 0) {
+      if (g.pendingNames.length === 0) {
+        lines.push('', '✅ Todos os irmãos deste grupo já enviaram o relatório deste mês!');
+      } else {
+        lines.push(
+          '',
+          `Ainda aguardando (${g.pendingNames.length}):`,
+          ...g.pendingNames.slice(0, 25).map((name) => `• ${name}`)
+        );
+        if (g.pendingNames.length > 25) {
+          lines.push(`... e mais ${g.pendingNames.length - 25} irmão(s).`);
+        }
+      }
+    }
+
+    lines.push('', 'Muito obrigado! Congregação José dos Reis.');
+    return lines.join('\n');
+  };
+
+  const buildAllGroupsBroadcastMessage = () => {
+    const link = buildReportLink();
+    const lines: string[] = [
+      `*Congregação José dos Reis — Relatório de Serviço (${trackingMonthLabel})*`,
+      ``,
+      `Irmãos dos *5 Grupos de Serviço*, já está aberto o envio do relatório de *${trackingMonthLabel}*.`,
+      `Por favor, enviem pelo link abaixo:`,
+      link,
+    ];
+
+    const anyAssigned = groupSummaries.some((g) => g.total > 0);
+    if (anyAssigned) {
+      lines.push('', '*Resumo atual por Grupo:*');
+      groupSummaries.forEach((g) => {
+        if (g.total > 0) {
+          lines.push(
+            `• *${g.name}*: ${g.receivedCount}/${g.total} recebidos (${g.pendingCount} pendentes)`
+          );
+        }
+      });
+    }
+    return lines.join('\n');
+  };
+
+  const handleCopyGroupMessage = async (groupNum: number | 'all') => {
+    const text =
+      groupNum === 'all'
+        ? buildAllGroupsBroadcastMessage()
+        : buildGroupWhatsAppMessage(groupNum);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedGroupNum(groupNum);
+      setTimeout(() => setCopiedGroupNum((prev) => (prev === groupNum ? null : prev)), 2500);
+    } catch {
+      // Fallback via prompt-free WhatsApp share
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.location.assign(waUrl);
+    }
+  };
+
+  const handleOpenGroupWhatsApp = (groupNum: number | 'all') => {
+    const text =
+      groupNum === 'all'
+        ? buildAllGroupsBroadcastMessage()
+        : buildGroupWhatsAppMessage(groupNum);
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    const linkEl = document.createElement('a');
+    linkEl.href = waUrl;
+    linkEl.target = '_blank';
+    linkEl.rel = 'noopener noreferrer';
+    document.body.appendChild(linkEl);
+    linkEl.click();
+    document.body.removeChild(linkEl);
+  };
+
+  const handleRemindIndividual = async (row: (typeof rosterRows)[number]) => {
+    let rawPhone = row.participantId ? participantPhones[row.participantId] || '' : '';
+    if (!rawPhone && row.participantId && onLoadParticipantPhone) {
+      try {
+        rawPhone = await onLoadParticipantPhone(row.participantId);
+      } catch {
+        rawPhone = '';
+      }
+    }
+    const digits = rawPhone.replace(/\D/g, '');
+    const intlPhone =
+      digits.length >= 10 && digits.length <= 11 ? `55${digits}` : digits.length >= 12 ? digits : '';
+    const link = buildReportLink(row.groupNumber ?? undefined);
+    const message = [
+      `Olá, ${row.name.split(' ')[0]}! Tudo bem?`,
+      `Lembrete carinhoso do seu *Relatório de Serviço de Campo* de *${trackingMonthLabel}*.`,
+      `Você pode enviar direto por aqui:`,
+      link,
+    ].join('\n');
+
+    const waUrl = intlPhone
+      ? `https://wa.me/${intlPhone}?text=${encodeURIComponent(message)}`
+      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+    const linkEl = document.createElement('a');
+    linkEl.href = waUrl;
+    linkEl.target = '_blank';
+    linkEl.rel = 'noopener noreferrer';
+    document.body.appendChild(linkEl);
+    linkEl.click();
+    document.body.removeChild(linkEl);
+  };
+
+  const handleSendReceiptWhatsApp = async (
+    targetPublisherName: string,
+    monthCode: string,
+    participantId?: string
+  ) => {
+    const resolvedParticipantId =
+      participantId ||
+      canonicalRoster.find((p) => p.key === canonicalPublisherKey(targetPublisherName))
+        ?.participantId;
+
+    let rawPhone = resolvedParticipantId ? participantPhones[resolvedParticipantId] || '' : '';
+    if (!rawPhone && resolvedParticipantId && onLoadParticipantPhone) {
+      try {
+        rawPhone = await onLoadParticipantPhone(resolvedParticipantId);
+      } catch {
+        rawPhone = '';
+      }
+    }
+    const digits = rawPhone.replace(/\D/g, '');
+    const intlPhone =
+      digits.length >= 10 && digits.length <= 11 ? `55${digits}` : digits.length >= 12 ? digits : '';
+
+    const monthLabel = MONTHS_LIST.find((m) => m.value === monthCode)?.label ?? monthCode;
+    const firstName = targetPublisherName.trim().split(' ')[0] || 'irmão(ã)';
+    const message = `Olá, ${firstName}! Confirmando que o secretário recebeu seu relatório de serviço de ${monthLabel}. Muito obrigado!`;
+
+    const waUrl = intlPhone
+      ? `https://wa.me/${intlPhone}?text=${encodeURIComponent(message)}`
+      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+    const linkEl = document.createElement('a');
+    linkEl.href = waUrl;
+    linkEl.target = '_blank';
+    linkEl.rel = 'noopener noreferrer';
+    document.body.appendChild(linkEl);
+    linkEl.click();
+    document.body.removeChild(linkEl);
+  };
+
+  const handleConfirmReportList = async (
+    targetReports: ServiceReport[],
+    monthLabelOverride?: string
+  ) => {
+    if (!onConfirmReports || targetReports.length === 0) return;
+    setConfirmingReports(true);
+    try {
+      await onConfirmReports(targetReports, monthLabelOverride ?? trackingMonthLabel);
+    } finally {
+      setConfirmingReports(false);
+    }
+  };
+
+  const openGroupEditorModal = () => {
+    setGroupDrafts(
+      resolvedGroups.map((g) => ({
+        ...g,
+        memberKeys: [...g.memberKeys],
+      }))
+    );
+    setGroupEditorSearch('');
+    setGroupEditorFilter('todos');
+    setShowGroupEditor(true);
+  };
+
+  const assignMemberToGroupDraft = (memberKey: string, targetGroupNum: number | null) => {
+    setGroupDrafts((prev) =>
+      prev.map((g) => {
+        const without = g.memberKeys.filter((k) => k !== memberKey);
+        if (targetGroupNum === g.groupNumber) {
+          return { ...g, memberKeys: [...without, memberKey] };
+        }
+        return { ...g, memberKeys: without };
+      })
+    );
+  };
+
+  const handleAutoSplitGroups = () => {
+    const buckets: string[][] = [[], [], [], [], []];
+    canonicalRoster.forEach((entry, idx) => {
+      buckets[idx % 5].push(entry.key);
+    });
+    setGroupDrafts((prev) =>
+      prev.map((g, idx) => ({
+        ...g,
+        memberKeys: buckets[idx] || [],
+      }))
+    );
+  };
+
+  const handleSaveGroupEditor = async () => {
+    setSavingGroups(true);
+    try {
+      await onSaveFieldGroups(groupDrafts);
+      setShowGroupEditor(false);
+    } finally {
+      setSavingGroups(false);
+    }
+  };
+
+  const handleImportCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImportingCsvMsg(null);
+    try {
+      const rawText = await file.text();
+      const text = rawText.replace(/^\uFEFF/, '');
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      if (lines.length < 2) {
+        setImportingCsvMsg('Arquivo CSV vazio ou sem linhas de dados.');
+        return;
+      }
+
+      const firstLine = lines[0];
+      const delimiter: ',' | ';' =
+        (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0) ? ';' : ',';
+      const headers = parseCsvLine(firstLine, delimiter).map(normalizeHeaderName);
+
+      const idxName = headers.findIndex((h) =>
+        ['nome', 'publicador', 'publisher', 'irmao', 'name'].some((k) => h.includes(k))
+      );
+      const idxMonth = headers.findIndex((h) => ['mes', 'month', 'periodo'].some((k) => h.includes(k)));
+      const idxStatus = headers.findIndex((h) => h.includes('status'));
+      const idxParticipated = headers.findIndex((h) =>
+        ['participou', 'ministerio', 'pregou', 'ativo'].some((k) => h.includes(k))
+      );
+      const idxHours = headers.findIndex((h) => ['hora', 'hour'].some((k) => h.includes(k)));
+      const idxStudies = headers.findIndex((h) => ['estudo', 'stud'].some((k) => h.includes(k)));
+      const idxAux = headers.findIndex((h) => ['aux', 'pioneiro aux'].some((k) => h.includes(k)));
+      const idxObs = headers.findIndex((h) => ['obs', 'nota', 'coment'].some((k) => h.includes(k)));
+
+      if (idxName < 0) {
+        setImportingCsvMsg(
+          'Não encontrei a coluna "Nome" ou "Publicador" no CSV. Exporte novamente e tente outra vez.'
+        );
+        return;
+      }
+
+      const existingKeys = new Set(
+        reports.map((r) => `${r.month}::${canonicalPublisherKey(r.publisherName)}`)
+      );
+
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      for (let i = 1; i < lines.length; i += 1) {
+        const cols = parseCsvLine(lines[i], delimiter);
+        const name = (cols[idxName] || '').replace(/^"|"$/g, '').trim();
+        if (name.length < 2) continue;
+
+        if (idxStatus >= 0) {
+          const stNorm = normalizeHeaderName(cols[idxStatus] || '');
+          if (stNorm === 'nao' || stNorm === 'pendente') {
+            skippedCount += 1;
+            continue;
+          }
+        }
+
+        const month =
+          idxMonth >= 0 ? normalizeMonthValue(cols[idxMonth] || '', trackingMonth) : trackingMonth;
+        const pubKey = `${month}::${canonicalPublisherKey(name)}`;
+        if (existingKeys.has(pubKey)) {
+          skippedCount += 1;
+          continue;
+        }
+        existingKeys.add(pubKey);
+
+        const participatedVal =
+          idxParticipated >= 0 ? parsePtBool(cols[idxParticipated] || '', true) : true;
+        const hoursVal = idxHours >= 0 ? parseSafeNumber(cols[idxHours] || '') : 0;
+        const studiesVal = idxStudies >= 0 ? parseSafeNumber(cols[idxStudies] || '') : 0;
+        const auxVal = idxAux >= 0 ? parsePtBool(cols[idxAux] || '', false) : false;
+        const obsVal =
+          idxObs >= 0 ? (cols[idxObs] || '').replace(/^"|"$/g, '').trim().slice(0, 1000) : '';
+
+        await onSaveReport({
+          publisherName: name.slice(0, 120),
+          month,
+          participated: participatedVal,
+          hours: Math.min(500, hoursVal),
+          bibleStudies: Math.min(200, studiesVal),
+          isAuxiliaryPioneer: auxVal,
+          observations: obsVal,
+          status: 'unico',
+        });
+        importedCount += 1;
+      }
+
+      setImportingCsvMsg(
+        importedCount > 0
+          ? `${importedCount} relatório(s) importado(s) com sucesso${
+              skippedCount > 0 ? ` (${skippedCount} já existente(s)/pendente(s) ignorado(s))` : ''
+            }.`
+          : `Nenhum relatório novo para importar (${skippedCount} já registrado(s) ou pendente(s)).`
+      );
+      setTimeout(() => setImportingCsvMsg(null), 6000);
+    } catch (err) {
+      console.error('Erro ao importar CSV:', err);
+      setImportingCsvMsg('Não foi possível ler este arquivo CSV. Verifique o formato.');
+    }
+  };
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -323,15 +873,15 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       setTrackingMonth(selectedMonth);
       setSuccessMsg(
         existingDuplicate
-          ? 'Relatório enviado com aviso de DUPLICIDADE para o secretário!'
-          : 'Relatório enviado com sucesso!'
+          ? 'Relatório enviado com aviso de DUPLICIDADE! Quando o secretário confirmar o recebimento, você verá a confirmação aqui e em Notificações.'
+          : 'Relatório enviado com sucesso! Quando o secretário confirmar o recebimento, você verá a confirmação aqui e em Notificações.'
       );
       setPublisherName('');
       setHours(0);
       setBibleStudies(0);
       setIsAuxiliaryPioneer(false);
       setObservations('');
-      setTimeout(() => setSuccessMsg(null), 4000);
+      setTimeout(() => setSuccessMsg(null), 6000);
     } catch (err) {
       console.error('Erro ao enviar relatório:', err);
     } finally {
@@ -355,6 +905,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     if (isElder && effectiveReviewTab === 'acompanhamento') {
       const headers = [
         '#',
+        'Grupo',
         'Nome',
         'Privilégio',
         'Mês',
@@ -367,6 +918,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       ];
       const rows = filteredRosterRows.map((row) => [
         row.index,
+        row.groupNumber ? `Grupo ${row.groupNumber}` : 'Sem grupo',
         `"${row.name}"`,
         `"${row.privilege}"`,
         trackingMonth,
@@ -400,6 +952,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       'Pioneiro Auxiliar',
       'Observações',
       'Status',
+      'Recebido pelo Secretário',
     ];
     const rows = filteredReports.map((r) => [
       r.month,
@@ -410,6 +963,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       r.isAuxiliaryPioneer ? 'Sim' : 'Não',
       `"${r.observations || ''}"`,
       isReportDuplicate(r) ? 'Duplicado' : 'Único',
+      r.secretaryReceived ? `Sim (${r.receivedByName || 'Secretário'})` : 'Aguardando',
     ]);
     const csvContent =
       'data:text/csv;charset=utf-8,' +
@@ -421,6 +975,30 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     link.click();
     document.body.removeChild(link);
   };
+
+  // Filtered roster for Group Editor Modal
+  const groupEditorDraftLookup = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of groupDrafts) {
+      for (const k of g.memberKeys) {
+        map.set(k, g.groupNumber);
+      }
+    }
+    return map;
+  }, [groupDrafts]);
+
+  const filteredEditorRoster = useMemo(() => {
+    const q = groupEditorSearch.trim().toLowerCase();
+    return canonicalRoster.filter((entry) => {
+      const assigned = groupEditorDraftLookup.get(entry.key) ?? null;
+      if (groupEditorFilter === 'sem_grupo' && assigned !== null) return false;
+      if (typeof groupEditorFilter === 'number' && assigned !== groupEditorFilter) return false;
+      if (q && !entry.name.toLowerCase().includes(q) && !entry.privilege.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [canonicalRoster, groupEditorDraftLookup, groupEditorFilter, groupEditorSearch]);
 
   return (
     <div className="space-y-6 pb-12">
@@ -436,7 +1014,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               Relatório de Atividade de Campo
             </h1>
             <p className="text-emerald-100 text-sm mt-1 max-w-2xl">
-              Envie relatórios mensais e acompanhe entregas, horas, estudos e duplicidades da congregação.
+              Envie relatórios mensais e acompanhe entregas, 5 grupos de serviço, horas, estudos e duplicidades.
             </p>
           </div>
 
@@ -447,7 +1025,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               rel="noopener noreferrer"
               className="min-h-[44px] px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
             >
-              <span>Portal Completo (S-21)</span>
+              <span>Portal Externo (S-21)</span>
               <ExternalLink className="w-4 h-4 shrink-0" />
             </a>
 
@@ -466,9 +1044,50 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         </div>
       </div>
 
-      {/* Congregation KPI Strip (Elders / Secretary) */}
+      {/* Congregation KPI Strip + Sync Info (Elders / Secretary) */}
       {isElder && (
         <div className="space-y-3">
+          {/* Sync Guidance + Cross-Month Quick Switch */}
+          <div className="rounded-2xl bg-sky-50/95 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/80 p-4 text-xs sm:text-sm text-sky-950 dark:text-sky-100 space-y-2">
+            <div className="flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec] shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0 flex-1 leading-relaxed">
+                <p>
+                  <strong>Sincronização entre Anciãos e Secretário:</strong> tudo o que for enviado{' '}
+                  <strong>aqui nesta aba Relatórios</strong> aparece em tempo real para todos os anciãos.{' '}
+                  <span className="text-sky-800 dark:text-sky-200">
+                    (O botão <strong>Portal Externo S-21</strong> acima abre outro site separado — o que for testado lá fora não vem para cá automaticamente, a menos que você use <strong>Importar CSV</strong> ou envie o link direto deste app abaixo.)
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {activeMonthsSummary.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 pl-6">
+                <span className="text-xs font-semibold text-sky-900 dark:text-sky-200">
+                  Meses com relatórios salvos aqui:
+                </span>
+                {activeMonthsSummary.map((item) => (
+                  <button
+                    key={item.month}
+                    type="button"
+                    onClick={() => {
+                      setTrackingMonth(item.month);
+                      setSelectedMonth(item.month);
+                    }}
+                    className={`min-h-[32px] px-3 py-1 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                      trackingMonth === item.month
+                        ? 'bg-[#0e6ba8] text-white'
+                        : 'bg-white dark:bg-slate-900 text-[#0e6ba8] dark:text-[#58b4ec] border border-sky-300 dark:border-sky-700 hover:bg-sky-100 dark:hover:bg-sky-900/50'
+                    }`}
+                  >
+                    {item.label} ({item.count})
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
               <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -583,6 +1202,185 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               {stats.monthEntriesCount} registro(s) lançado(s) no mês
             </span>
           </div>
+
+          {/* 5 Field Service Groups & WhatsApp Reminder Panel */}
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <MessageCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Cobrança pelos 5 Grupos de Serviço (WhatsApp + Link)</span>
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Envie o link pronto para cada um dos 5 grupos no WhatsApp com a lista de quem ainda falta relatar.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={openGroupEditorModal}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <FolderCog className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec] shrink-0" />
+                  <span>Organizar 5 Grupos</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyGroupMessage('all')}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {copiedGroupNum === 'all' ? (
+                    <>
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Aviso Geral Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 shrink-0" />
+                      <span>Copiar Aviso Geral</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Link target + message options */}
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Link enviado na mensagem:
+                </span>
+                <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setLinkTargetMode('synced_app')}
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      linkTargetMode === 'synced_app'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Este App Sincronizado (Recomendado)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLinkTargetMode('external_portal')}
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      linkTargetMode === 'external_portal'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Portal Externo (S-21)
+                  </button>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includePendingNamesInMsg}
+                  onChange={(e) => setIncludePendingNamesInMsg(e.target.checked)}
+                  className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Incluir nomes pendentes do grupo na cobrança</span>
+              </label>
+            </div>
+
+            {/* 5 Group Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+              {groupSummaries.map((g) => {
+                const isSelectedGroup = groupFilter === g.groupNumber;
+                return (
+                  <div
+                    key={g.groupNumber}
+                    className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                      isSelectedGroup
+                        ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/25'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/35'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {g.name}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGroupFilter(isSelectedGroup ? 'todos' : g.groupNumber)
+                          }
+                          className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                            isSelectedGroup
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {isSelectedGroup ? 'Filtrando' : 'Filtrar'}
+                        </button>
+                      </div>
+
+                      {g.overseerName && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                          Dirigente: {g.overseerName}
+                        </p>
+                      )}
+
+                      <p className="mt-2 text-xs font-medium tabular-nums text-slate-700 dark:text-slate-200">
+                        {g.total > 0 ? (
+                          <>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                              {g.receivedCount}/{g.total}
+                            </span>{' '}
+                            entregaram ·{' '}
+                            <span className="text-amber-700 dark:text-amber-400 font-bold">
+                              {g.pendingCount}
+                            </span>{' '}
+                            faltam
+                          </>
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Sem irmãos vinculados ainda
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyGroupMessage(g.groupNumber)}
+                        className="min-h-[38px] px-2 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      >
+                        {copiedGroupNum === g.groupNumber ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 shrink-0" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGroupWhatsApp(g.groupNumber)}
+                        className="min-h-[38px] px-2 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>WhatsApp</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         </div>
       )}
 
@@ -812,6 +1610,65 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 </div>
               )}
 
+              {isElder && (
+                <>
+                  <input
+                    ref={csvInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(e) => void handleImportCsvFile(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => csvInputRef.current?.click()}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0e6ba8]/10 hover:bg-[#0e6ba8]/20 dark:bg-[#3898d4]/15 dark:hover:bg-[#3898d4]/25 text-xs font-semibold text-[#0e6ba8] dark:text-[#58b4ec] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>Importar CSV</span>
+                  </button>
+                </>
+              )}
+
+              {isElder && onConfirmReports && effectiveReviewTab === 'acompanhamento' && unconfirmedMonthReports.length > 0 && (
+                <button
+                  type="button"
+                  disabled={confirmingReports}
+                  onClick={() => void handleConfirmReportList(unconfirmedMonthReports, trackingMonthLabel)}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {confirmingReports
+                      ? 'Confirmando...'
+                      : `Confirmar Todos Recebidos (${unconfirmedMonthReports.length})`}
+                  </span>
+                </button>
+              )}
+
+              {isElder && onConfirmReports && effectiveReviewTab === 'fila' && unconfirmedFilteredReports.length > 0 && (
+                <button
+                  type="button"
+                  disabled={confirmingReports}
+                  onClick={() =>
+                    void handleConfirmReportList(
+                      unconfirmedFilteredReports,
+                      filterMonth === 'todos'
+                        ? trackingMonthLabel
+                        : MONTHS_LIST.find((m) => m.value === filterMonth)?.label ?? filterMonth
+                    )
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {confirmingReports
+                      ? 'Confirmando...'
+                      : `Confirmar Recebidos (${unconfirmedFilteredReports.length})`}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={exportCsv}
@@ -823,10 +1680,27 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </div>
           </div>
 
+          {importingCsvMsg && (
+            <div className="mb-4 p-3 rounded-2xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-100 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0e6ba8] dark:text-[#58b4ec]" />
+              <span>{importingCsvMsg}</span>
+            </div>
+          )}
+
           {!isElder && (
-            <p className="mb-4 text-xs text-slate-600 dark:text-slate-300">
-              Por privacidade, esta conta exibe apenas os relatórios enviados por você. Os anciãos e o secretário acompanham o painel completo dos 101 publicadores.
-            </p>
+            <div className="mb-4 space-y-2">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Por privacidade, esta conta exibe apenas os relatórios enviados por você. Os anciãos e o secretário acompanham o painel completo dos 101 publicadores.
+              </p>
+              {myConfirmedReportsCount > 0 && (
+                <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    <strong>Recebimento confirmado:</strong> {myConfirmedReportsCount} relatório(s) seu(s) já foi(foram) confirmado(s) pelo secretário.
+                  </span>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Filters */}
@@ -868,6 +1742,28 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                     Pendentes ({stats.pendingCount})
                   </button>
                 </div>
+
+                <select
+                  aria-label="Filtrar por grupo de serviço"
+                  value={String(groupFilter)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'todos' || val === 'sem_grupo') {
+                      setGroupFilter(val);
+                    } else {
+                      setGroupFilter(Number(val));
+                    }
+                  }}
+                  className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                >
+                  <option value="todos">Todos os 5 grupos</option>
+                  {resolvedGroups.map((g) => (
+                    <option key={g.groupNumber} value={String(g.groupNumber)}>
+                      {g.name}
+                    </option>
+                  ))}
+                  <option value="sem_grupo">Sem grupo definido</option>
+                </select>
 
                 <select
                   aria-label="Filtrar por privilégio"
@@ -926,6 +1822,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                       <th className="py-2.5 px-2.5 font-semibold">#</th>
+                      <th className="py-2.5 px-2.5 font-semibold">Grupo</th>
                       <th className="py-2.5 px-2.5 font-semibold">Nome</th>
                       <th className="py-2.5 px-2.5 font-semibold">Privilégio</th>
                       <th className="py-2.5 px-2.5 font-semibold">Status</th>
@@ -945,6 +1842,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                         <td className="py-2.5 px-2.5 text-slate-500 dark:text-slate-400">
                           {row.index}
                         </td>
+                        <td className="py-2.5 px-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {row.groupNumber ? `G${row.groupNumber}` : '—'}
+                        </td>
                         <td className="py-2.5 px-2.5 font-semibold text-slate-900 dark:text-white">
                           {row.name}
                         </td>
@@ -953,17 +1853,35 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                         </td>
                         <td className="py-2.5 px-2.5 whitespace-nowrap">
                           {row.received ? (
-                            row.hasDuplicate ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-400">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                SIM · Duplicado
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                SIM
-                              </span>
-                            )
+                            <div className="flex flex-col gap-0.5">
+                              {row.hasDuplicate ? (
+                                <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-400">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  SIM · Duplicado
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  SIM
+                                </span>
+                              )}
+                              {row.latestReport?.secretaryReceived ? (
+                                <span
+                                  title={
+                                    row.latestReport.receivedByName
+                                      ? `Confirmado por ${row.latestReport.receivedByName}`
+                                      : 'Confirmado pelo secretário'
+                                  }
+                                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                  Recebido ✓
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Aguardando recibo
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="font-medium text-slate-500 dark:text-slate-400">
                               NÃO
@@ -991,17 +1909,66 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                           {row.latestReport?.isAuxiliaryPioneer ? 'Sim' : '—'}
                         </td>
                         <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => handleQuickRegister(row.name)}
-                            className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                              row.received
-                                ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                            }`}
-                          >
-                            {row.received ? 'Novo envio' : 'Registrar'}
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            {!row.received ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRemindIndividual(row)}
+                                title={`Cobrar relatório de ${row.name} via WhatsApp`}
+                                aria-label={`Cobrar relatório de ${row.name} via WhatsApp`}
+                                className="min-h-[34px] min-w-[34px] px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <>
+                                {row.latestReport &&
+                                  !row.latestReport.secretaryReceived &&
+                                  onConfirmReports && (
+                                    <button
+                                      type="button"
+                                      disabled={confirmingReports}
+                                      onClick={() =>
+                                        void handleConfirmReportList(
+                                          [row.latestReport!],
+                                          trackingMonthLabel
+                                        )
+                                      }
+                                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                                    >
+                                      Confirmar
+                                    </button>
+                                  )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSendReceiptWhatsApp(
+                                      row.name,
+                                      trackingMonth,
+                                      row.participantId
+                                    )
+                                  }
+                                  title={`Enviar recibo de confirmação no WhatsApp para ${row.name}`}
+                                  aria-label={`Enviar recibo de confirmação no WhatsApp para ${row.name}`}
+                                  className="min-h-[34px] px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Recibo</span>
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleQuickRegister(row.name)}
+                              className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                                row.received
+                                  ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              }`}
+                            >
+                              {row.received ? 'Novo envio' : 'Registrar'}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1023,12 +1990,15 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                     <th className="py-3 px-3 font-semibold text-right">Estudos</th>
                     <th className="py-3 px-3 font-semibold">Pioneiro Aux.</th>
                     <th className="py-3 px-3 font-semibold">Status</th>
+                    <th className="py-3 px-3 font-semibold">Recebimento</th>
                     {isElder && <th className="py-3 px-3 text-right font-semibold">Ações</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredReports.map((r) => {
                     const isDuplicated = isReportDuplicate(r);
+                    const rowMonthLabel =
+                      MONTHS_LIST.find((m) => m.value === r.month)?.label ?? r.month;
                     return (
                       <tr
                         key={r.id}
@@ -1071,17 +2041,62 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                             </span>
                           )}
                         </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {r.secretaryReceived ? (
+                            <div className="flex flex-col">
+                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                Recebido pelo Secretário ✓
+                              </span>
+                              {r.receivedByName && (
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Por: {r.receivedByName}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500 dark:text-slate-400 font-medium">
+                              Aguardando confirmação
+                            </span>
+                          )}
+                        </td>
                         {isElder && (
-                          <td className="py-3 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => void onDeleteReport(r.id)}
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
-                              title="Excluir relatório"
-                              aria-label={`Excluir relatório de ${r.publisherName}`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {!r.secretaryReceived && onConfirmReports && (
+                                <button
+                                  type="button"
+                                  disabled={confirmingReports}
+                                  onClick={() =>
+                                    void handleConfirmReportList([r], rowMonthLabel)
+                                  }
+                                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                                >
+                                  Confirmar
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSendReceiptWhatsApp(r.publisherName, r.month)
+                                }
+                                title={`Enviar recibo no WhatsApp para ${r.publisherName}`}
+                                aria-label={`Enviar recibo no WhatsApp para ${r.publisherName}`}
+                                className="min-h-[36px] px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>Recibo</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteReport(r.id)}
+                                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
+                                title="Excluir relatório"
+                                aria-label={`Excluir relatório de ${r.publisherName}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -1093,6 +2108,197 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Modal: Organizar os 5 Grupos de Serviço */}
+      {isElder && showGroupEditor && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="group-editor-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-4xl max-h-[92vh] overflow-hidden flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl">
+            <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+              <div>
+                <h2
+                  id="group-editor-title"
+                  className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white"
+                >
+                  Organizar os 5 Grupos de Serviço
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Defina dirigentes e distribua os {canonicalRoster.length} publicadores. Tudo fica sincronizado entre os anciãos e o secretário.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGroupEditor(false)}
+                aria-label="Fechar organizador de grupos"
+                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
+              {/* Group Names & Overseers */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {groupDrafts.map((g, idx) => (
+                  <div
+                    key={g.groupNumber}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0e6ba8] dark:text-[#58b4ec]">
+                        Grupo {g.groupNumber}
+                      </span>
+                      <span className="text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                        {g.memberKeys.length} irmãos
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={g.name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setGroupDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
+                        );
+                      }}
+                      placeholder={`Grupo ${g.groupNumber}`}
+                      className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={g.overseerName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setGroupDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, overseerName: val } : item))
+                        );
+                      }}
+                      placeholder="Dirigente do grupo..."
+                      className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              {/* Search & Auto-split */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={groupEditorSearch}
+                      onChange={(e) => setGroupEditorSearch(e.target.value)}
+                      placeholder="Buscar irmão..."
+                      className="min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <select
+                    aria-label="Filtrar publicadores no editor de grupos"
+                    value={String(groupEditorFilter)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'todos' || val === 'sem_grupo') {
+                        setGroupEditorFilter(val);
+                      } else {
+                        setGroupEditorFilter(Number(val));
+                      }
+                    }}
+                    className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="todos">Todos ({canonicalRoster.length})</option>
+                    <option value="sem_grupo">Sem grupo</option>
+                    {groupDrafts.map((g) => (
+                      <option key={g.groupNumber} value={String(g.groupNumber)}>
+                        {g.name} ({g.memberKeys.length})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAutoSplitGroups}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer"
+                >
+                  Dividir Lista (1 a 5) Automaticamente
+                </button>
+              </div>
+
+              {/* Publisher assignment list */}
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                {filteredEditorRoster.map((entry) => {
+                  const currentGroup = groupEditorDraftLookup.get(entry.key) ?? null;
+                  return (
+                    <div
+                      key={entry.key}
+                      className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white dark:bg-slate-900"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {entry.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {entry.privilege}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {[1, 2, 3, 4, 5].map((num) => (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => assignMemberToGroupDraft(entry.key, num)}
+                            className={`min-h-[34px] min-w-[34px] px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                              currentGroup === num
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            G{num}
+                          </button>
+                        ))}
+                        {currentGroup !== null && (
+                          <button
+                            type="button"
+                            onClick={() => assignMemberToGroupDraft(entry.key, null)}
+                            title="Remover do grupo"
+                            className="min-h-[34px] px-2 rounded-lg text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            Limpar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5 bg-slate-50 dark:bg-slate-900/90">
+              <button
+                type="button"
+                onClick={() => setShowGroupEditor(false)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={savingGroups}
+                onClick={() => void handleSaveGroupEditor()}
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {savingGroups ? 'Salvando...' : 'Salvar 5 Grupos'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

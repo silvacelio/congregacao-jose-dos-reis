@@ -44,6 +44,7 @@ import {
   AppTab,
   AssignmentHistoryItem,
   CircuitVisitReport,
+  FieldServiceGroup,
   FontScale,
   Participant,
   ParticipantCategory,
@@ -59,6 +60,7 @@ import {
   WeekWorkbook,
 } from './types';
 import {
+  canonicalPublisherKey,
   createBlankScheduleFromWorkbook,
   createBlankUpcomingWeeks,
   duplicateWeekForNextWeek,
@@ -88,7 +90,37 @@ const BOOTSTRAPPED_ELDER_EMAILS = new Set([
   'afnapoleao@hotmail.com',
 ]);
 
+function getInitialUrlContext(): {
+  tab: AppTab | null;
+  reportMonth?: string;
+  groupNumber?: number;
+} {
+  if (typeof window === 'undefined') return { tab: null };
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawTab = (params.get('tab') || '').toLowerCase();
+    const validTabs: AppTab[] = [
+      'inicio',
+      'apostila',
+      'escala',
+      'relatorios',
+      'oradores',
+      'mais',
+    ];
+    const tab = validTabs.includes(rawTab as AppTab) ? (rawTab as AppTab) : null;
+    const rawMonth = params.get('mes') || '';
+    const reportMonth = /^[0-9]{4}-[0-9]{2}$/.test(rawMonth) ? rawMonth : undefined;
+    const rawGroup = Number(params.get('grupo') || '');
+    const groupNumber =
+      Number.isInteger(rawGroup) && rawGroup >= 1 && rawGroup <= 5 ? rawGroup : undefined;
+    return { tab, reportMonth, groupNumber };
+  } catch {
+    return { tab: null };
+  }
+}
+
 function AppContent() {
+  const initialUrlContext = useMemo(() => getInitialUrlContext(), []);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -104,7 +136,7 @@ function AppContent() {
     return 'normal';
   });
 
-  const [activeTab, setActiveTab] = useState<AppTab>('inicio');
+  const [activeTab, setActiveTab] = useState<AppTab>(initialUrlContext.tab ?? 'inicio');
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -120,6 +152,7 @@ function AppContent() {
   const [participantPhones, setParticipantPhones] = useState<Record<string, string>>({});
   const [circuitVisits, setCircuitVisits] = useState<CircuitVisitReport[]>([]);
   const [serviceReports, setServiceReports] = useState<ServiceReport[]>([]);
+  const [fieldGroups, setFieldGroups] = useState<FieldServiceGroup[]>([]);
   const [speakerAssignments, setSpeakerAssignments] = useState<SpeakerAssignment[]>([]);
 
   const [activeNoteTarget, setActiveNoteTarget] = useState<{
@@ -136,9 +169,12 @@ function AppContent() {
     displayName: string;
     requestedCategory: UserRole;
   } | null>(null);
-  const pendingTabAfterSignInRef = useRef<AppTab | null>(null);
+  const pendingTabAfterSignInRef = useRef<AppTab | null>(
+    initialUrlContext.tab === 'relatorios' ? 'relatorios' : null
+  );
 
   const [showPortalSelector, setShowPortalSelector] = useState<boolean>(() => {
+    if (initialUrlContext.tab === 'relatorios') return false;
     try {
       return sessionStorage.getItem('jvm_portal_selector_seen') !== '1';
     } catch {
@@ -206,6 +242,7 @@ function AppContent() {
         setParticipantPhones({});
         setCircuitVisits([]);
         setServiceReports([]);
+        setFieldGroups([]);
         setSpeakerAssignments([]);
         setAuthReady(true);
         return;
@@ -452,7 +489,7 @@ function AppContent() {
     );
 
     const reportsQuery = isElder
-      ? query(collection(db, 'serviceReports'), limit(200))
+      ? query(collection(db, 'serviceReports'), limit(500))
       : query(
           collection(db, 'serviceReports'),
           where('uid', '==', firebaseUser.uid),
@@ -462,10 +499,16 @@ function AppContent() {
     const unsubReports = onSnapshot(
       reportsQuery,
       (snap) => {
-        const list = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ServiceReport, 'id'>),
-        }));
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ServiceReport, 'id'>),
+          }))
+          .sort((a, b) => {
+            const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+            const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
+            return tb - ta;
+          });
         setServiceReports(list);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'serviceReports')
@@ -473,6 +516,7 @@ function AppContent() {
 
     let unsubReqs = () => {};
     let unsubVisits = () => {};
+    let unsubFieldGroups = () => {};
     if (isElder) {
       unsubReqs = onSnapshot(
         query(
@@ -496,6 +540,23 @@ function AppContent() {
         },
         (error) => handleFirestoreError(error, OperationType.LIST, 'circuitVisits')
       );
+
+      unsubFieldGroups = onSnapshot(
+        query(
+          collection(db, 'fieldGroups'),
+          where('groupNumber', '>=', 1),
+          where('groupNumber', '<=', 5)
+        ),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as FieldServiceGroup)
+            .sort((a, b) => a.groupNumber - b.groupNumber);
+          setFieldGroups(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'fieldGroups')
+      );
+    } else {
+      setFieldGroups([]);
     }
 
     return () => {
@@ -504,6 +565,7 @@ function AppContent() {
       unsubReports();
       unsubReqs();
       unsubVisits();
+      unsubFieldGroups();
     };
   }, [authReady, firebaseUser, isElder]);
 
@@ -1705,6 +1767,124 @@ function AppContent() {
     }
   };
 
+  const handleConfirmServiceReports = async (
+    targetReports: ServiceReport[],
+    monthLabel: string
+  ) => {
+    if (!firebaseUser || !isElder || targetReports.length === 0) return;
+    const unconfirmed = targetReports.filter((r) => !r.secretaryReceived);
+    if (unconfirmed.length === 0) return;
+
+    const confirmerName = (
+      profile?.displayName ||
+      firebaseUser.displayName ||
+      'Secretário'
+    )
+      .trim()
+      .slice(0, 120);
+
+    try {
+      const batch = writeBatch(db);
+      let notifiedCount = 0;
+
+      for (const report of unconfirmed.slice(0, 150)) {
+        batch.update(doc(db, 'serviceReports', report.id), {
+          secretaryReceived: true,
+          receivedByName: confirmerName,
+          receivedAt: serverTimestamp(),
+        });
+
+        const pubKey = canonicalPublisherKey(report.publisherName);
+        const linkedPerson = participants.find(
+          (p) => canonicalPublisherKey(p.name) === pubKey && Boolean(p.linkedUserId)
+        );
+        const recipients = new Set<string>();
+        if (linkedPerson?.linkedUserId) {
+          recipients.add(linkedPerson.linkedUserId);
+        }
+        if (report.uid && report.uid !== firebaseUser.uid) {
+          recipients.add(report.uid);
+        }
+
+        const safeMonthId = /^[a-zA-Z0-9_\-]+$/.test(report.month)
+          ? report.month.slice(0, 32)
+          : 'relatorio';
+
+        recipients.forEach((targetUid) => {
+          notifiedCount += 1;
+          const notifId = `rec_${report.id}`.slice(0, 128);
+          batch.set(doc(db, 'users', targetUid, 'notifications', notifId), {
+            uid: targetUid,
+            title: 'Relatório recebido pelo Secretário',
+            message: `Seu relatório de serviço de ${monthLabel} (${report.publisherName}) foi conferido e confirmado como recebido por ${confirmerName}.`.slice(
+              0,
+              600
+            ),
+            weekId: safeMonthId,
+            partTitle: 'Relatório de Serviço',
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        });
+      }
+
+      await batch.commit();
+      showToast(
+        unconfirmed.length === 1
+          ? `Recebimento confirmado${notifiedCount > 0 ? ' e irmão notificado!' : '!'}`
+          : `${unconfirmed.length} relatório(s) confirmado(s)${
+              notifiedCount > 0 ? ` e ${notifiedCount} aviso(s) enviado(s)!` : '!'
+            }`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'serviceReports');
+    }
+  };
+
+  const handleSaveFieldGroups = async (
+    groupsPayload: Array<{
+      groupNumber: number;
+      name: string;
+      overseerName: string;
+      assistantName: string;
+      memberKeys: string[];
+    }>
+  ) => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const existingById = new Map(fieldGroups.map((g) => [g.groupId, g]));
+      const batch = writeBatch(db);
+      for (const item of groupsPayload) {
+        if (item.groupNumber < 1 || item.groupNumber > 5) continue;
+        const groupId = `grupo-${item.groupNumber}`;
+        const existing = existingById.get(groupId);
+        const ref = doc(db, 'fieldGroups', groupId);
+        const cleanName =
+          item.name.trim().length >= 2
+            ? item.name.trim().slice(0, 80)
+            : `Grupo ${item.groupNumber}`;
+        batch.set(ref, {
+          groupId,
+          groupNumber: item.groupNumber,
+          name: cleanName,
+          overseerName: item.overseerName.trim().slice(0, 120),
+          assistantName: item.assistantName.trim().slice(0, 120),
+          memberKeys: Array.from(new Set(item.memberKeys.map((k) => k.trim()).filter(Boolean))).slice(
+            0,
+            60
+          ),
+          updatedBy: firebaseUser.uid,
+          createdAt: existing?.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      showToast('Os 5 grupos foram salvos e sincronizados com todos os anciãos.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'fieldGroups');
+    }
+  };
+
   const handleSaveSpeakerAssignment = async (payload: Omit<SpeakerAssignment, 'id'>) => {
     if (!firebaseUser || !isElder) return;
     try {
@@ -1769,6 +1949,7 @@ function AppContent() {
           fontScale={fontScale}
           isSigningIn={isSigningIn}
           authError={authError}
+          openedViaReportsLink={initialUrlContext.tab === 'relatorios'}
           onToggleTheme={handleToggleTheme}
           onChangeFontScale={handleChangeFontScale}
           onSignIn={handleSignIn}
@@ -1947,9 +2128,16 @@ function AppContent() {
           <ServiceReportsTab
             isElder={isElder}
             participants={participants}
+            participantPhones={participantPhones}
+            onLoadParticipantPhone={loadParticipantPhone}
             reports={serviceReports}
+            fieldGroups={fieldGroups}
+            initialMonth={initialUrlContext.reportMonth}
+            initialGroupNumber={initialUrlContext.groupNumber}
             onSaveReport={handleSaveServiceReport}
             onDeleteReport={handleDeleteServiceReport}
+            onConfirmReports={handleConfirmServiceReports}
+            onSaveFieldGroups={handleSaveFieldGroups}
           />
         )}
 

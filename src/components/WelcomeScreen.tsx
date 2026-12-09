@@ -9,6 +9,7 @@ interface WelcomeScreenProps {
   fontScale: FontScale;
   isSigningIn: boolean;
   authError: string | null;
+  openedViaReportsLink?: boolean;
   onToggleTheme: () => void;
   onChangeFontScale: (scale: FontScale) => void;
   onSignIn: () => void;
@@ -21,6 +22,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   fontScale,
   isSigningIn,
   authError,
+  openedViaReportsLink = false,
   onToggleTheme,
   onChangeFontScale,
   onSignIn,
@@ -29,6 +31,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 }) => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showPortalModal, setShowPortalModal] = useState(() => {
+    if (openedViaReportsLink) return false;
     try {
       return sessionStorage.getItem('jvm_portal_selector_seen') !== '1';
     } catch {
@@ -141,6 +144,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             Organize designações, escalas, preparação das reuniões e anotações pessoais em um só lugar.
           </p>
 
+          {openedViaReportsLink && (
+            <div className="mt-5 p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 text-sm text-left">
+              <strong>Envio de Relatório de Serviço:</strong> toque em <strong>Entrar</strong> abaixo com sua conta Google para abrir direto a tela de envio do relatório do mês.
+            </div>
+          )}
+
           {authError && (
             <div
               role="alert"
@@ -154,10 +163,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <button
               type="button"
               disabled={isSigningIn}
-              onClick={onSignIn}
+              onClick={openedViaReportsLink && onSignInForReports ? onSignInForReports : onSignIn}
               className="w-full min-h-[52px] px-6 py-3 rounded-2xl bg-[#0e6ba8] hover:bg-[#0b588c] dark:bg-[#2c88c4] dark:hover:bg-[#3898d4] text-white font-semibold text-base shadow-md shadow-[#0e6ba8]/20 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer"
             >
-              {isSigningIn ? 'Conectando...' : 'Entrar'}
+              {isSigningIn
+                ? 'Conectando...'
+                : openedViaReportsLink
+                ? 'Entrar e Enviar Relatório'
+                : 'Entrar'}
             </button>
 
             <button
