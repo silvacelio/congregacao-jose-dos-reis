@@ -126,11 +126,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           className="rounded-3xl bg-white/88 dark:bg-slate-900/88 backdrop-blur-xl border border-white/80 dark:border-slate-700/70 shadow-xl shadow-slate-900/8 dark:shadow-black/40 p-7 sm:p-10 text-center"
         >
           <div className="mx-auto mb-5 w-14 h-14 rounded-2xl bg-[#0e6ba8]/10 dark:bg-[#3898d4]/15 flex items-center justify-center text-[#0e6ba8] dark:text-[#3898d4]">
-            <BookOpen className="w-7 h-7" strokeWidth={2} />
+            {openedViaReportsLink ? (
+              <FileSpreadsheet className="w-7 h-7 text-emerald-600 dark:text-emerald-400" strokeWidth={2} />
+            ) : (
+              <BookOpen className="w-7 h-7" strokeWidth={2} />
+            )}
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
-            📖 Apostila Vida e Ministério
+            {openedViaReportsLink ? '📱 Relatório Mensal' : '📖 Apostila Vida e Ministério'}
           </h1>
 
           {/* Elegant Floating Congregation Highlight */}
@@ -141,12 +145,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           </div>
 
           <p className="text-base text-slate-700 dark:text-slate-200 leading-relaxed max-w-md mx-auto">
-            Organize designações, escalas, preparação das reuniões e anotações pessoais em um só lugar.
+            {openedViaReportsLink
+              ? 'Envio rápido do Relatório de Serviço de Campo diretamente no sistema da congregação.'
+              : 'Organize designações, escalas, preparação das reuniões e anotações pessoais em um só lugar.'}
           </p>
 
           {openedViaReportsLink && (
             <div className="mt-5 p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 text-sm text-left">
-              <strong>Envio de Relatório de Serviço:</strong> toque em <strong>Entrar</strong> abaixo com sua conta Google para abrir direto a tela de envio do relatório do mês.
+              <strong>Acesso direto ao formulário:</strong> toque no botão abaixo para entrar com sua conta Google e abrir apenas o formulário de envio do relatório.
             </div>
           )}
 
@@ -182,24 +188,28 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               Criar Conta
             </button>
 
-            <button
-              type="button"
-              disabled={isSigningIn}
-              onClick={() => setShowPortalModal(true)}
-              className="w-full min-h-[48px] px-6 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <FileSpreadsheet className="w-4 h-4 shrink-0" />
-              <span>Escolher entre Apostila ou Relatório</span>
-            </button>
+            {!openedViaReportsLink && (
+              <button
+                type="button"
+                disabled={isSigningIn}
+                onClick={() => setShowPortalModal(true)}
+                className="w-full min-h-[48px] px-6 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span>Escolher entre Apostila ou Relatório</span>
+              </button>
+            )}
           </div>
 
           <div className="mt-5 space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <p>
               Acesso simples com sua conta Google · Protege os nomes dos irmãos da congregação contra acesso externo.
             </p>
-            <p className="text-slate-500 dark:text-slate-400">
-              Para irmãos idosos: ative <strong>Letra Grande / Extra</strong> acima e, na escala, toque em <strong>Leitura Fácil</strong>. Suas partes também podem ser enviadas diretamente pelo WhatsApp ou em bilhete S-89.
-            </p>
+            {!openedViaReportsLink && (
+              <p className="text-slate-500 dark:text-slate-400">
+                Para irmãos idosos: ative <strong>Letra Grande / Extra</strong> acima e, na escala, toque em <strong>Leitura Fácil</strong>. Suas partes também podem ser enviadas diretamente pelo WhatsApp ou em bilhete S-89.
+              </p>
+            )}
           </div>
         </section>
       </main>

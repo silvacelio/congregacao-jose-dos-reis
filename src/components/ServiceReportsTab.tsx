@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
@@ -31,6 +32,7 @@ import {
 } from '../utils/workbookTemplates';
 
 interface ServiceReportsTabProps {
+  simpleMode?: boolean;
   isElder: boolean;
   participants: Participant[];
   participantPhones?: Record<string, string>;
@@ -174,6 +176,7 @@ interface EditableGroupDraft {
 }
 
 export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
+  simpleMode = false,
   isElder,
   participants,
   participantPhones = {},
@@ -198,13 +201,16 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [trackingMonth, setTrackingMonth] = useState<string>(defaultMonth);
 
   const [publisherName, setPublisherName] = useState('');
-  const [participated, setParticipated] = useState<boolean>(true);
+  const [publisherMenuOpen, setPublisherMenuOpen] = useState(false);
+  const [participated, setParticipated] = useState<boolean | null>(null);
   const [hours, setHours] = useState<number>(0);
   const [bibleStudies, setBibleStudies] = useState<number>(0);
   const [isAuxiliaryPioneer, setIsAuxiliaryPioneer] = useState<boolean>(false);
   const [observations, setObservations] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [simpleSubmittedDone, setSimpleSubmittedDone] = useState(false);
 
   const [reviewTab, setReviewTab] = useState<ReviewViewTab>('acompanhamento');
   const effectiveReviewTab: ReviewViewTab = isElder ? reviewTab : 'fila';
@@ -221,7 +227,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   // 5 Groups & WhatsApp reminder controls
   const [linkTargetMode, setLinkTargetMode] = useState<LinkTargetMode>('synced_app');
   const [includePendingNamesInMsg, setIncludePendingNamesInMsg] = useState<boolean>(true);
-  const [copiedGroupNum, setCopiedGroupNum] = useState<number | 'all' | null>(null);
+  const [copiedGroupNum, setCopiedGroupNum] = useState<number | 'all' | 'link' | null>(null);
   const [showGroupEditor, setShowGroupEditor] = useState(false);
   const [groupDrafts, setGroupDrafts] = useState<EditableGroupDraft[]>([]);
   const [groupEditorSearch, setGroupEditorSearch] = useState('');
@@ -332,6 +338,17 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   }, [resolvedGroups]);
 
   const normalizedPublisherKey = canonicalPublisherKey(publisherName);
+
+  const matchedRosterEntry = useMemo(
+    () => canonicalRoster.find((p) => p.key === normalizedPublisherKey) ?? null,
+    [canonicalRoster, normalizedPublisherKey]
+  );
+
+  const filteredRosterChoices = useMemo(() => {
+    const q = normalizeHeaderName(publisherName);
+    if (!q) return canonicalRoster;
+    return canonicalRoster.filter((entry) => normalizeHeaderName(entry.name).includes(q));
+  }, [canonicalRoster, publisherName]);
 
   const existingDuplicate = useMemo(() => {
     if (!normalizedPublisherKey) return false;
@@ -512,33 +529,26 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     [reports]
   );
 
-  const buildReportLink = (groupNum?: number) => {
+  const buildReportLink = (_groupNum?: number) => {
     if (linkTargetMode === 'external_portal') {
       return EXTERNAL_REPORTS_PORTAL_URL;
     }
     const base = getSyncedAppBaseUrl();
-    const params = new URLSearchParams({
-      tab: 'relatorios',
-      mes: trackingMonth,
-    });
-    if (groupNum) {
-      params.set('grupo', String(groupNum));
-    }
-    return `${base}/?${params.toString()}`;
+    return `${base}/enviar-relatorio`;
   };
 
   const buildGroupWhatsAppMessage = (groupNum: number) => {
     const g = groupSummaries.find((item) => item.groupNumber === groupNum);
     const groupTitle = resolveFieldGroupName(groupNum, g?.name);
     const overseerNote = g?.overseerName ? ` (${g.overseerName})` : '';
-    const link = buildReportLink(groupNum);
+    const link = buildReportLink();
 
     const lines: string[] = [
       `Olá, irmãos do *${groupTitle}*${overseerNote}!`,
       ``,
       `Lembrete carinhoso para o envio do *Relatório de Serviço de Campo* referente a *${trackingMonthLabel}*.`,
       ``,
-      `Toque no link abaixo para enviar seu relatório:`,
+      `Toque no link único abaixo para enviar seu relatório:`,
       link,
     ];
 
@@ -567,7 +577,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       `*Congregação José dos Reis — Relatório de Serviço (${trackingMonthLabel})*`,
       ``,
       `Irmãos dos *5 Grupos de Serviço*, já está aberto o envio do relatório de *${trackingMonthLabel}*.`,
-      `Por favor, enviem pelo link abaixo:`,
+      `Por favor, enviem pelo link único abaixo:`,
       link,
     ];
 
@@ -585,9 +595,11 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     return lines.join('\n');
   };
 
-  const handleCopyGroupMessage = async (groupNum: number | 'all') => {
+  const handleCopyGroupMessage = async (groupNum: number | 'all' | 'link') => {
     const text =
-      groupNum === 'all'
+      groupNum === 'link'
+        ? buildReportLink()
+        : groupNum === 'all'
         ? buildAllGroupsBroadcastMessage()
         : buildGroupWhatsAppMessage(groupNum);
     try {
@@ -855,14 +867,32 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!publisherName.trim()) return;
+    setFormError(null);
+
+    const resolvedName = matchedRosterEntry?.name || publisherName.trim();
+    if (!resolvedName || resolvedName.length < 2) {
+      setFormError('Selecione o nome do publicador na lista.');
+      setPublisherMenuOpen(true);
+      return;
+    }
+
+    if (simpleMode && !matchedRosterEntry) {
+      setFormError('Por favor, toque em seu nome na lista de publicadores cadastrados.');
+      setPublisherMenuOpen(true);
+      return;
+    }
+
+    if (participated === null) {
+      setFormError('Por favor, responda Sim ou Não em: Participou da pregação neste mês?');
+      return;
+    }
 
     setSubmitting(true);
     setSuccessMsg(null);
     try {
       const status = existingDuplicate ? 'duplicado' : 'unico';
       await onSaveReport({
-        publisherName: publisherName.trim(),
+        publisherName: resolvedName,
         month: selectedMonth,
         participated,
         hours: Number(hours) || 0,
@@ -876,16 +906,24 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       setSuccessMsg(
         existingDuplicate
           ? 'Relatório enviado com aviso de DUPLICIDADE! Quando o secretário confirmar o recebimento, você verá a confirmação aqui e em Notificações.'
-          : 'Relatório enviado com sucesso! Quando o secretário confirmar o recebimento, você verá a confirmação aqui e em Notificações.'
+          : 'Relatório enviado com sucesso. Obrigado por colaborar!'
       );
+      if (simpleMode) {
+        setSimpleSubmittedDone(true);
+      }
       setPublisherName('');
+      setPublisherMenuOpen(false);
+      setParticipated(null);
       setHours(0);
       setBibleStudies(0);
       setIsAuxiliaryPioneer(false);
       setObservations('');
-      setTimeout(() => setSuccessMsg(null), 6000);
+      if (!simpleMode) {
+        setTimeout(() => setSuccessMsg(null), 6000);
+      }
     } catch (err) {
       console.error('Erro ao enviar relatório:', err);
+      setFormError('Não foi possível enviar o relatório. Tente novamente.');
     } finally {
       setSubmitting(false);
     }
@@ -893,6 +931,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const handleQuickRegister = (name: string) => {
     setPublisherName(name);
+    setPublisherMenuOpen(false);
+    setFormError(null);
     setSelectedMonth(trackingMonth);
     setParticipated(true);
     setHours(0);
@@ -1003,6 +1043,334 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       return true;
     });
   }, [canonicalRoster, groupEditorDraftLookup, groupEditorFilter, groupEditorSearch]);
+
+  const renderReportFormBody = () => (
+    <>
+      {formError && (
+        <div
+          role="alert"
+          className="mb-4 p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <span>{formError}</span>
+        </div>
+      )}
+
+      {successMsg && !simpleMode && (
+        <div className="mb-4 p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmitReport} className="space-y-4">
+        <div>
+          <label
+            htmlFor="form-month-select"
+            className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+          >
+            Mês de Referência
+          </label>
+          <select
+            id="form-month-select"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            {MONTHS_LIST.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="relative">
+          <label
+            htmlFor="form-publisher-input"
+            className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+          >
+            Nome · Selecionar Publicador *
+          </label>
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="form-publisher-input"
+              type="text"
+              value={publisherName}
+              onFocus={() => setPublisherMenuOpen(true)}
+              onChange={(e) => {
+                setPublisherName(e.target.value);
+                setPublisherMenuOpen(true);
+                setFormError(null);
+              }}
+              placeholder="Selecionar Publicador (digite seu nome)..."
+              autoComplete="off"
+              minLength={2}
+              maxLength={120}
+              className="w-full min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-16 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+              {publisherName && (
+                <button
+                  type="button"
+                  aria-label="Limpar nome selecionado"
+                  onClick={() => {
+                    setPublisherName('');
+                    setPublisherMenuOpen(true);
+                    setFormError(null);
+                  }}
+                  className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Abrir lista de publicadores"
+                onClick={() => setPublisherMenuOpen((prev) => !prev)}
+                className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+              >
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform ${
+                    publisherMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {matchedRosterEntry && (
+            <p className="mt-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Cadastro identificado no sistema
+                {publisherGroupMap.get(matchedRosterEntry.key)
+                  ? ` · ${resolveFieldGroupName(publisherGroupMap.get(matchedRosterEntry.key)!)}`
+                  : ''}
+              </span>
+            </p>
+          )}
+
+          {publisherMenuOpen && (
+            <div className="mt-1.5 max-h-56 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800 z-20">
+              {filteredRosterChoices.length === 0 ? (
+                <div className="px-3.5 py-3 text-xs text-slate-500 dark:text-slate-400">
+                  Nenhum publicador encontrado com esse nome.
+                </div>
+              ) : (
+                filteredRosterChoices.slice(0, 50).map((entry) => {
+                  const gNum = publisherGroupMap.get(entry.key);
+                  const isSelected = matchedRosterEntry?.key === entry.key;
+                  return (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      onClick={() => {
+                        setPublisherName(entry.name);
+                        setPublisherMenuOpen(false);
+                        setFormError(null);
+                      }}
+                      className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100 font-semibold'
+                          : 'text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="truncate">{entry.name}</span>
+                      {gNum && (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          {resolveFieldGroupName(gNum)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        {existingDuplicate && !simpleMode && (
+          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Aviso de Duplicidade:</span> Este publicador já possui
+              um relatório registrado para {selectedMonth}. O envio será marcado como{' '}
+              <span className="underline font-semibold">Duplicado</span> para conferência do
+              secretário.
+            </div>
+          </div>
+        )}
+
+        <div>
+          <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            Participou da pregação neste mês? <span className="text-rose-600">*</span>
+          </span>
+          <div className="flex gap-4">
+            <label className="min-h-[44px] flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="radio"
+                name="participated"
+                checked={participated === true}
+                onChange={() => {
+                  setParticipated(true);
+                  setFormError(null);
+                }}
+                className="w-4 h-4 text-emerald-600 focus:ring-emerald-500"
+              />
+              Sim
+            </label>
+            <label className="min-h-[44px] flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="radio"
+                name="participated"
+                checked={participated === false}
+                onChange={() => {
+                  setParticipated(false);
+                  setFormError(null);
+                }}
+                className="w-4 h-4 text-emerald-600 focus:ring-emerald-500"
+              />
+              Não
+            </label>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label
+              htmlFor="form-hours-input"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 leading-snug"
+            >
+              Horas (se for pioneiro auxiliar, pioneiro regular, pioneiro especial ou missionário em campo)
+            </label>
+            <input
+              ref={hoursInputRef}
+              id="form-hours-input"
+              type="number"
+              min="0"
+              max="250"
+              value={hours}
+              onChange={(e) => setHours(Number(e.target.value))}
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="form-studies-input"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+            >
+              Estudos Bíblicos
+            </label>
+            <input
+              id="form-studies-input"
+              type="number"
+              min="0"
+              max="50"
+              value={bibleStudies}
+              onChange={(e) => setBibleStudies(Number(e.target.value))}
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 py-1">
+          <input
+            type="checkbox"
+            id="aux-pioneer"
+            checked={isAuxiliaryPioneer}
+            onChange={(e) => setIsAuxiliaryPioneer(e.target.checked)}
+            className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+          />
+          <label
+            htmlFor="aux-pioneer"
+            className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+          >
+            Pioneiro Auxiliar (Sim)
+          </label>
+        </div>
+
+        <div>
+          <label
+            htmlFor="form-obs-input"
+            className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+          >
+            Observações
+          </label>
+          <textarea
+            id="form-obs-input"
+            rows={3}
+            value={observations}
+            onChange={(e) => setObservations(e.target.value)}
+            placeholder="Informações adicionais..."
+            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full min-h-[48px] py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-lg shadow-emerald-600/25 transition-colors cursor-pointer disabled:opacity-50"
+        >
+          {submitting ? 'Enviando...' : '✅ Enviar Relatório'}
+        </button>
+      </form>
+    </>
+  );
+
+  if (simpleMode) {
+    return (
+      <div className="space-y-4">
+        <div
+          ref={formCardRef}
+          className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xl"
+        >
+          <div className="mb-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+              📱 Relatório Mensal
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
+              Congregação José dos Reis · Preencha seu relatório de pregação do mês.
+            </p>
+          </div>
+
+          {simpleSubmittedDone ? (
+            <div className="py-8 text-center space-y-4">
+              <div className="mx-auto w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                  ✅ Relatório enviado com sucesso.
+                </h2>
+                <p className="text-sm font-medium text-emerald-700 dark:text-emerald-300">
+                  Obrigado por colaborar.
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto pt-1">
+                  Seu relatório já foi gravado no banco compartilhado para o secretário e anciãos conferirem.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSimpleSubmittedDone(false);
+                  setSuccessMsg(null);
+                  setFormError(null);
+                }}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Enviar outro relatório
+              </button>
+            </div>
+          ) : (
+            renderReportFormBody()
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-12">
@@ -1251,35 +1619,55 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </div>
 
             {/* Link target + message options */}
-            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Link enviado na mensagem:
-                </span>
-                <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setLinkTargetMode('synced_app')}
-                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      linkTargetMode === 'synced_app'
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    Este App Sincronizado (Recomendado)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLinkTargetMode('external_portal')}
-                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      linkTargetMode === 'external_portal'
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    Portal Externo (S-21)
-                  </button>
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 p-3.5 flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    Link único enviado aos 5 grupos:
+                  </span>
+                  <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setLinkTargetMode('synced_app')}
+                      className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        linkTargetMode === 'synced_app'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      /enviar-relatorio (Recomendado)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkTargetMode('external_portal')}
+                      className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        linkTargetMode === 'external_portal'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Portal Externo (S-21)
+                    </button>
+                  </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyGroupMessage('link')}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                >
+                  {copiedGroupNum === 'link' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Link Único Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span>Copiar Link Único</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -1399,181 +1787,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             <span>Registrar Atividade</span>
           </h2>
 
-          {successMsg && (
-            <div className="mb-4 p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{successMsg}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmitReport} className="space-y-4">
-            <div>
-              <label
-                htmlFor="form-month-select"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Mês de Referência
-              </label>
-              <select
-                id="form-month-select"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {MONTHS_LIST.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="form-publisher-input"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Nome do Publicador
-              </label>
-              <input
-                id="form-publisher-input"
-                type="text"
-                list="participants-datalist"
-                value={publisherName}
-                onChange={(e) => setPublisherName(e.target.value)}
-                placeholder="Digite ou selecione o nome..."
-                minLength={2}
-                maxLength={120}
-                required
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <datalist id="participants-datalist">
-                {canonicalRoster.map((p) => (
-                  <option key={p.key} value={p.name} />
-                ))}
-              </datalist>
-            </div>
-
-            {existingDuplicate && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold">Aviso de Duplicidade:</span> Este publicador já possui
-                  um relatório registrado para {selectedMonth}. O envio será marcado como{' '}
-                  <span className="underline font-semibold">Duplicado</span> para conferência do
-                  secretário.
-                </div>
-              </div>
-            )}
-
-            <div>
-              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Participou no ministério durante o mês?
-              </span>
-              <div className="flex gap-4">
-                <label className="min-h-[44px] flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="participated"
-                    checked={participated}
-                    onChange={() => setParticipated(true)}
-                    className="w-4 h-4 text-emerald-600 focus:ring-emerald-500"
-                  />
-                  Sim
-                </label>
-                <label className="min-h-[44px] flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="participated"
-                    checked={!participated}
-                    onChange={() => setParticipated(false)}
-                    className="w-4 h-4 text-emerald-600 focus:ring-emerald-500"
-                  />
-                  Não
-                </label>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="form-hours-input"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Horas (Pioneiros)
-                </label>
-                <input
-                  ref={hoursInputRef}
-                  id="form-hours-input"
-                  type="number"
-                  min="0"
-                  max="250"
-                  value={hours}
-                  onChange={(e) => setHours(Number(e.target.value))}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="form-studies-input"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Estudos Bíblicos
-                </label>
-                <input
-                  id="form-studies-input"
-                  type="number"
-                  min="0"
-                  max="50"
-                  value={bibleStudies}
-                  onChange={(e) => setBibleStudies(Number(e.target.value))}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 py-1">
-              <input
-                type="checkbox"
-                id="aux-pioneer"
-                checked={isAuxiliaryPioneer}
-                onChange={(e) => setIsAuxiliaryPioneer(e.target.checked)}
-                className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
-              />
-              <label
-                htmlFor="aux-pioneer"
-                className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
-              >
-                Pioneiro Auxiliar (este mês)
-              </label>
-            </div>
-
-            <div>
-              <label
-                htmlFor="form-obs-input"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-              >
-                Observações
-              </label>
-              <textarea
-                id="form-obs-input"
-                rows={3}
-                value={observations}
-                onChange={(e) => setObservations(e.target.value)}
-                placeholder="Informações adicionais..."
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-[46px] py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-lg shadow-emerald-600/25 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {submitting ? 'Enviando...' : 'Enviar Relatório'}
-            </button>
-          </form>
+          {renderReportFormBody()}
         </div>
 
         {/* Review / Roster Tracking Column */}

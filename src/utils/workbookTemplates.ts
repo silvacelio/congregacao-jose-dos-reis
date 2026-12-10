@@ -180,12 +180,16 @@ export const DEFAULT_FIELD_GROUP_NAMES: Record<number, string> = {
   2: 'Salão do Reino 2',
   3: 'José dos Reis',
   4: 'Fernão Cardim',
-  5: 'Mario Carpemther',
+  5: 'Mário Carpenter',
 };
 
 export function resolveFieldGroupName(groupNumber: number, savedName?: string): string {
   const trimmed = savedName?.trim() || '';
-  if (!trimmed || trimmed === `Grupo ${groupNumber}`) {
+  if (
+    !trimmed ||
+    trimmed === `Grupo ${groupNumber}` ||
+    (groupNumber === 5 && trimmed.toLowerCase() === 'mario carpemther')
+  ) {
     return DEFAULT_FIELD_GROUP_NAMES[groupNumber] || `Grupo ${groupNumber}`;
   }
   return trimmed;

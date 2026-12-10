@@ -13,6 +13,7 @@ import {
   getDoc,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -96,9 +97,12 @@ function getInitialUrlContext(): {
   tab: AppTab | null;
   reportMonth?: string;
   groupNumber?: number;
+  simpleReportMode: boolean;
 } {
-  if (typeof window === 'undefined') return { tab: null };
+  if (typeof window === 'undefined') return { tab: null, simpleReportMode: false };
   try {
+    const path = window.location.pathname.toLowerCase().replace(/\/+$/, '');
+    const isReportPath = path === '/enviar-relatorio' || path === '/relatorio';
     const params = new URLSearchParams(window.location.search);
     const rawTab = (params.get('tab') || '').toLowerCase();
     const validTabs: AppTab[] = [
@@ -109,20 +113,33 @@ function getInitialUrlContext(): {
       'oradores',
       'mais',
     ];
-    const tab = validTabs.includes(rawTab as AppTab) ? (rawTab as AppTab) : null;
+    const simpleReportMode = isReportPath || params.get('modo') === 'enviar';
+    const tab = simpleReportPathTab(isReportPath, rawTab, validTabs);
     const rawMonth = params.get('mes') || '';
     const reportMonth = /^[0-9]{4}-[0-9]{2}$/.test(rawMonth) ? rawMonth : undefined;
     const rawGroup = Number(params.get('grupo') || '');
     const groupNumber =
       Number.isInteger(rawGroup) && rawGroup >= 1 && rawGroup <= 5 ? rawGroup : undefined;
-    return { tab, reportMonth, groupNumber };
+    return { tab, reportMonth, groupNumber, simpleReportMode };
   } catch {
-    return { tab: null };
+    return { tab: null, simpleReportMode: false };
   }
+}
+
+function simpleReportPathTab(
+  isReportPath: boolean,
+  rawTab: string,
+  validTabs: AppTab[]
+): AppTab | null {
+  if (isReportPath) return 'relatorios';
+  return validTabs.includes(rawTab as AppTab) ? (rawTab as AppTab) : null;
 }
 
 function AppContent() {
   const initialUrlContext = useMemo(() => getInitialUrlContext(), []);
+  const [simpleReportMode, setSimpleReportMode] = useState<boolean>(
+    initialUrlContext.simpleReportMode
+  );
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -173,11 +190,13 @@ function AppContent() {
     requestedCategory: UserRole;
   } | null>(null);
   const pendingTabAfterSignInRef = useRef<AppTab | null>(
-    initialUrlContext.tab === 'relatorios' ? 'relatorios' : null
+    initialUrlContext.tab === 'relatorios' || initialUrlContext.simpleReportMode
+      ? 'relatorios'
+      : null
   );
 
   const [showPortalSelector, setShowPortalSelector] = useState<boolean>(() => {
-    if (initialUrlContext.tab === 'relatorios') return false;
+    if (initialUrlContext.tab === 'relatorios' || initialUrlContext.simpleReportMode) return false;
     try {
       return sessionStorage.getItem('jvm_portal_selector_seen') !== '1';
     } catch {
@@ -492,7 +511,7 @@ function AppContent() {
     );
 
     const reportsQuery = isElder
-      ? query(collection(db, 'serviceReports'), limit(500))
+      ? query(collection(db, 'serviceReports'), orderBy('createdAt', 'desc'), limit(500))
       : query(
           collection(db, 'serviceReports'),
           where('uid', '==', firebaseUser.uid),
@@ -1412,7 +1431,8 @@ function AppContent() {
       (g) =>
         g.groupNumber >= 1 &&
         g.groupNumber <= 5 &&
-        g.name.trim() === `Grupo ${g.groupNumber}` &&
+        (g.name.trim() === `Grupo ${g.groupNumber}` ||
+          (g.groupNumber === 5 && g.name.trim().toLowerCase() === 'mario carpemther')) &&
         Boolean(DEFAULT_FIELD_GROUP_NAMES[g.groupNumber])
     );
     if (toUpgrade.length === 0) return;
@@ -1981,13 +2001,97 @@ function AppContent() {
           fontScale={fontScale}
           isSigningIn={isSigningIn}
           authError={authError}
-          openedViaReportsLink={initialUrlContext.tab === 'relatorios'}
+          openedViaReportsLink={
+            initialUrlContext.tab === 'relatorios' || initialUrlContext.simpleReportMode
+          }
           onToggleTheme={handleToggleTheme}
           onChangeFontScale={handleChangeFontScale}
           onSignIn={handleSignIn}
           onSignInForReports={handleSignInForReports}
           onCreateAccount={handleCreateAccount}
         />
+        <OfflineIndicator />
+      </div>
+    );
+  }
+
+  if (simpleReportMode) {
+    return (
+      <div className="relative min-h-screen flex flex-col">
+        <RiverBackground />
+        <header className="sticky top-0 z-30 h-[56px] bg-white/88 dark:bg-slate-900/88 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+          <div className="max-w-3xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+            <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+              Congregação José dos Reis · Relatório Mensal
+            </span>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleChangeFontScale(nextFontScale())}
+                aria-label="Aumentar ou diminuir letra"
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Type className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-label="Alternar tema claro ou escuro"
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-[#0e6ba8]" />
+                )}
+              </button>
+              {isElder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSimpleReportMode(false);
+                    try {
+                      window.history.replaceState({}, '', '/');
+                    } catch {
+                      // Ignore history errors
+                    }
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Painel Completo
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="relative z-10 flex-1 w-full max-w-2xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+          <ServiceReportsTab
+            simpleMode
+            isElder={isElder}
+            participants={participants}
+            participantPhones={participantPhones}
+            onLoadParticipantPhone={loadParticipantPhone}
+            reports={serviceReports}
+            fieldGroups={fieldGroups}
+            initialMonth={initialUrlContext.reportMonth}
+            initialGroupNumber={initialUrlContext.groupNumber}
+            onSaveReport={handleSaveServiceReport}
+            onDeleteReport={handleDeleteServiceReport}
+            onConfirmReports={handleConfirmServiceReports}
+            onSaveFieldGroups={handleSaveFieldGroups}
+          />
+        </main>
+
+        {toastMessage && (
+          <div
+            role="status"
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-medium shadow-xl whitespace-nowrap"
+          >
+            {toastMessage}
+          </div>
+        )}
         <OfflineIndicator />
       </div>
     );
