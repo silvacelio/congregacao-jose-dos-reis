@@ -12,6 +12,7 @@ import {
   Search,
   ShieldCheck,
   Sun,
+  Trash2,
   Type,
   UserCheck,
   Users,
@@ -40,6 +41,7 @@ import {
   buildAssignmentWhatsAppUrl,
   CATEGORY_LABELS,
   ROLE_LABELS,
+  canonicalPublisherKey,
   formatRotationMeta,
   formatShortDate,
 } from '../utils/workbookTemplates';
@@ -70,6 +72,8 @@ interface ParticipantsAndMoreViewProps {
       phone?: string;
     }
   ) => Promise<void>;
+  onDeleteParticipant: (participantId: string) => Promise<void>;
+  onDeduplicateParticipants?: () => Promise<void>;
   onApproveRegistration: (
     req: RegistrationRequest,
     participantId: string,
@@ -108,6 +112,8 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   registrationRequests,
   onMarkNotificationRead,
   onSaveParticipant,
+  onDeleteParticipant,
+  onDeduplicateParticipants,
   onApproveRegistration,
   onSelectWeekAndOpenWorkbook,
   onSyncOfficialRoster,
@@ -134,6 +140,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   const [loadingPhone, setLoadingPhone] = useState(false);
   const [savingParticipant, setSavingParticipant] = useState(false);
   const [syncingRoster, setSyncingRoster] = useState(false);
+  const [deduplicating, setDeduplicating] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [approvingReq, setApprovingReq] = useState<RegistrationRequest | null>(null);
   const [linkParticipantId, setLinkParticipantId] = useState('');
@@ -141,6 +150,17 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const pendingRequests = registrationRequests.filter((r) => r.status === 'pendente');
+
+  const duplicateKeyCounts = participants.reduce((acc, p) => {
+    const key = canonicalPublisherKey(p.name);
+    if (key) acc.set(key, (acc.get(key) || 0) + 1);
+    return acc;
+  }, new Map<string, number>());
+
+  const duplicateExtraCount = Array.from(duplicateKeyCounts.values()).reduce(
+    (sum, count) => sum + (count > 1 ? count - 1 : 0),
+    0
+  );
 
   const filteredParticipants = participants
     .filter((p) => {
@@ -502,6 +522,28 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
               </div>
               {isElder && (
                 <div className="flex flex-wrap items-center gap-2">
+                  {duplicateExtraCount > 0 && onDeduplicateParticipants && (
+                    <button
+                      type="button"
+                      disabled={deduplicating}
+                      onClick={async () => {
+                        setDeduplicating(true);
+                        try {
+                          await onDeduplicateParticipants();
+                        } finally {
+                          setDeduplicating(false);
+                        }
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {deduplicating
+                          ? 'Limpando...'
+                          : `Limpar Duplicados (${duplicateExtraCount})`}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={syncingRoster}
@@ -582,49 +624,100 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                   Nenhum participante encontrado.
                 </p>
               ) : (
-                filteredParticipants.map((p) => (
-                  <div
-                    key={p.id}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openParticipantDetail(p)}
-                      className="text-left flex-1 min-w-0 cursor-pointer"
+                filteredParticipants.map((p) => {
+                  const isDup = (duplicateKeyCounts.get(canonicalPublisherKey(p.name)) || 0) > 1;
+                  const isConfirming = confirmDeleteId === p.id;
+                  const isDeleting = deletingId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
                     >
-                      <p className="text-base font-semibold text-slate-900 dark:text-white">
-                        {p.name} {!p.active && '(Inativo)'}
-                      </p>
-                      <p className="text-sm text-slate-600 dark:text-slate-400">
-                        {CATEGORY_LABELS[p.category]}
-                        <span aria-hidden="true"> · </span>
-                        <span className="font-mono-num">
-                          {formatRotationMeta(p)}
-                        </span>
-                        {p.lastAssignedPart ? ` (${p.lastAssignedPart})` : ''}
-                      </p>
-                    </button>
-
-                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => openParticipantDetail(p)}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-medium cursor-pointer"
+                        className="text-left flex-1 min-w-0 cursor-pointer"
                       >
-                        Histórico
+                        <p className="text-base font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                          <span>
+                            {p.name} {!p.active && '(Inativo)'}
+                          </span>
+                          {isDup && (
+                            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                              · Duplicado
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-sm text-slate-600 dark:text-slate-400">
+                          {CATEGORY_LABELS[p.category]}
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-mono-num">
+                            {formatRotationMeta(p)}
+                          </span>
+                          {p.lastAssignedPart ? ` (${p.lastAssignedPart})` : ''}
+                        </p>
                       </button>
-                      {isElder && (
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => openEditParticipant(p)}
-                          className="min-h-[40px] px-3.5 rounded-xl bg-[#0e6ba8]/10 text-[#0e6ba8] dark:text-[#58b4ec] text-xs sm:text-sm font-medium cursor-pointer"
+                          onClick={() => openParticipantDetail(p)}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-medium cursor-pointer"
                         >
-                          Editar
+                          Histórico
                         </button>
-                      )}
+                        {isElder && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditParticipant(p)}
+                              className="min-h-[40px] px-3.5 rounded-xl bg-[#0e6ba8]/10 text-[#0e6ba8] dark:text-[#58b4ec] text-xs sm:text-sm font-medium cursor-pointer"
+                            >
+                              Editar
+                            </button>
+
+                            {isConfirming ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={async () => {
+                                    setDeletingId(p.id);
+                                    try {
+                                      await onDeleteParticipant(p.id);
+                                      setConfirmDeleteId(null);
+                                    } finally {
+                                      setDeletingId(null);
+                                    }
+                                  }}
+                                  className="min-h-[40px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60"
+                                >
+                                  {isDeleting ? 'Excluindo...' : 'Confirmar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-[40px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(p.id)}
+                                className="min-h-[40px] px-3 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Deletar</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </section>
@@ -998,13 +1091,36 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={savingParticipant}
-                className="w-full min-h-[48px] rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
-              >
-                {savingParticipant ? 'Salvando...' : 'Salvar Participante'}
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                {editingParticipant.id && (
+                  <button
+                    type="button"
+                    disabled={savingParticipant}
+                    onClick={async () => {
+                      const idToDelete = editingParticipant.id;
+                      if (!idToDelete) return;
+                      setSavingParticipant(true);
+                      try {
+                        await onDeleteParticipant(idToDelete);
+                        setEditingParticipant(null);
+                      } finally {
+                        setSavingParticipant(false);
+                      }
+                    }}
+                    className="sm:w-auto min-h-[48px] px-4 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>Deletar</span>
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingParticipant}
+                  className="flex-1 min-h-[48px] rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white font-semibold text-sm cursor-pointer disabled:opacity-60"
+                >
+                  {savingParticipant ? 'Salvando...' : 'Salvar Participante'}
+                </button>
+              </div>
             </form>
           </div>
         </div>

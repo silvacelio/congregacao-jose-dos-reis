@@ -49,6 +49,7 @@ interface ServiceReportsTabProps {
   onSaveReport: (report: Omit<ServiceReport, 'id'>) => Promise<void>;
   onUpdateReport?: (id: string, patch: Partial<Omit<ServiceReport, 'id' | 'uid' | 'createdAt'>>) => Promise<void>;
   onDeleteReport: (id: string) => Promise<void>;
+  onDeleteParticipant?: (participantId: string) => Promise<void>;
   onConfirmReports?: (reports: ServiceReport[], monthLabel: string) => Promise<void>;
   onSaveFieldGroups: (
     groups: Array<{
@@ -209,6 +210,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   onSaveReport,
   onUpdateReport,
   onDeleteReport,
+  onDeleteParticipant,
   onConfirmReports,
   onSaveFieldGroups,
   onSaveGroupVisit,
@@ -263,6 +265,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [savingGroups, setSavingGroups] = useState(false);
   const [confirmingReports, setConfirmingReports] = useState(false);
   const [importingCsvMsg, setImportingCsvMsg] = useState<string | null>(null);
+  const [confirmRosterDeleteKey, setConfirmRosterDeleteKey] = useState<string | null>(null);
 
   const formCardRef = useRef<HTMLDivElement>(null);
   const hoursInputRef = useRef<HTMLInputElement>(null);
@@ -2445,6 +2448,54 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                             >
                               {row.received ? 'Novo envio' : 'Registrar'}
                             </button>
+
+                            {(row.received && row.latestReport) ||
+                            (!row.received && row.participantId && onDeleteParticipant) ? (
+                              confirmRosterDeleteKey === row.key ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (row.received && row.latestReport) {
+                                        await onDeleteReport(row.latestReport.id);
+                                      } else if (row.participantId && onDeleteParticipant) {
+                                        await onDeleteParticipant(row.participantId);
+                                      }
+                                      setConfirmRosterDeleteKey(null);
+                                    }}
+                                    className="min-h-[34px] px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    {row.received ? 'Excluir rel.' : 'Excluir'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRosterDeleteKey(null)}
+                                    className="min-h-[34px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-medium cursor-pointer"
+                                  >
+                                    Não
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRosterDeleteKey(row.key)}
+                                  title={
+                                    row.received
+                                      ? `Excluir relatório de ${row.name}`
+                                      : `Excluir ${row.name} da lista`
+                                  }
+                                  aria-label={
+                                    row.received
+                                      ? `Excluir relatório de ${row.name}`
+                                      : `Excluir ${row.name} da lista`
+                                  }
+                                  className="min-h-[34px] px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Excluir</span>
+                                </button>
+                              )
+                            ) : null}
                           </div>
                         </td>
                       </tr>

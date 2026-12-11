@@ -1354,10 +1354,79 @@ function AppContent() {
     }
   };
 
+  const handleDeleteParticipant = async (participantId: string) => {
+    if (!firebaseUser || !isElder || !participantId) return;
+    try {
+      await deleteDoc(doc(db, 'participants', participantId, 'private', 'contact')).catch(
+        () => {}
+      );
+      await deleteDoc(doc(db, 'participants', participantId));
+      showToast('Participante excluído do diretório.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `participants/${participantId}`);
+    }
+  };
+
+  const handleDeduplicateParticipants = async () => {
+    if (!firebaseUser || !isElder) return;
+    try {
+      const score = (p: Participant) =>
+        (p.linkedUserId ? 10000 : 0) +
+        (p.lastAssignedPart ? 100 : 0) +
+        (p.lastAssignedAt ? 10 : 0) +
+        (p.active ? 1 : 0);
+
+      const sorted = [...participants].sort((a, b) => score(b) - score(a));
+      const keptByKey = new Map<string, Participant>();
+      const toDelete: Participant[] = [];
+
+      for (const p of sorted) {
+        const key = canonicalPublisherKey(p.name);
+        if (!key) continue;
+        if (!keptByKey.has(key)) {
+          keptByKey.set(key, p);
+        } else {
+          toDelete.push(p);
+        }
+      }
+
+      if (toDelete.length === 0) {
+        showToast('Nenhum nome duplicado encontrado no diretório.');
+        return;
+      }
+
+      let currentBatch = writeBatch(db);
+      let opCount = 0;
+      const batches = [currentBatch];
+      for (const dup of toDelete) {
+        if (opCount >= 400) {
+          currentBatch = writeBatch(db);
+          batches.push(currentBatch);
+          opCount = 0;
+        }
+        currentBatch.delete(doc(db, 'participants', dup.id));
+        opCount += 1;
+      }
+      for (const b of batches) {
+        await b.commit();
+      }
+      showToast(`${toDelete.length} cadastro(s) duplicado(s) removido(s) com sucesso.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'participants');
+    }
+  };
+
   const handleSyncOfficialRoster = async (silent = false) => {
     if (!firebaseUser || !isElder) return;
     try {
-      const normalize = (s: string) => s.trim().toLowerCase();
+      const normalize = (s: string) => canonicalPublisherKey(s);
+      const score = (p: Participant) =>
+        (p.linkedUserId ? 10000 : 0) +
+        (p.lastAssignedPart ? 100 : 0) +
+        (p.lastAssignedAt ? 10 : 0) +
+        (p.active ? 1 : 0);
+      const prioritizedParticipants = [...participants].sort((a, b) => score(b) - score(a));
+
       const elderAllowed: AllowedPartKey[] = [
         'presidente',
         'oracao',
@@ -1414,7 +1483,7 @@ function AppContent() {
 
       const keptIds = new Set<string>();
       for (const entry of officialEntries) {
-        const existing = participants.find(
+        const existing = prioritizedParticipants.find(
           (p) => normalize(p.name) === normalize(entry.name)
         );
         if (!existing) {
@@ -1453,7 +1522,7 @@ function AppContent() {
       const officialNameSet = new Set(officialEntries.map((e) => normalize(e.name)));
       const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
       const seenNormalized = new Set<string>();
-      for (const p of participants) {
+      for (const p of prioritizedParticipants) {
         const norm = normalize(p.name);
         const isPlaceholder = placeholderSet.has(norm) && !officialNameSet.has(norm);
         const isDuplicateOfficial =
@@ -2480,6 +2549,7 @@ function AppContent() {
             onSaveReport={handleSaveServiceReport}
             onUpdateReport={handleUpdateServiceReport}
             onDeleteReport={handleDeleteServiceReport}
+            onDeleteParticipant={handleDeleteParticipant}
             onConfirmReports={handleConfirmServiceReports}
             onSaveFieldGroups={handleSaveFieldGroups}
             onSaveGroupVisit={handleSaveGroupVisit}
@@ -2515,6 +2585,8 @@ function AppContent() {
             registrationRequests={registrationRequests}
             onMarkNotificationRead={handleMarkNotificationRead}
             onSaveParticipant={handleSaveParticipant}
+            onDeleteParticipant={handleDeleteParticipant}
+            onDeduplicateParticipants={handleDeduplicateParticipants}
             onApproveRegistration={handleApproveRegistration}
             onSelectWeekAndOpenWorkbook={(idx) => {
               handleSelectWeekIndex(idx);
