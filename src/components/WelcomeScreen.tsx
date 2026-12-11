@@ -14,6 +14,7 @@ interface WelcomeScreenProps {
   onChangeFontScale: (scale: FontScale) => void;
   onSignIn: () => void;
   onSignInForReports?: () => void;
+  onOpenDirectReports?: () => void;
   onCreateAccount: (payload: { displayName: string; requestedCategory: UserRole }) => void;
 }
 
@@ -27,6 +28,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onChangeFontScale,
   onSignIn,
   onSignInForReports,
+  onOpenDirectReports,
   onCreateAccount,
 }) => {
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -166,6 +168,17 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           )}
 
           <div className="mt-8 flex flex-col gap-3">
+            {onOpenDirectReports && (
+              <button
+                type="button"
+                onClick={onOpenDirectReports}
+                className="w-full min-h-[52px] px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-base flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 transition-all active:scale-[0.99] cursor-pointer"
+              >
+                <FileSpreadsheet className="w-5 h-5 shrink-0" />
+                <span>Enviar Relatório (sem precisar de conta)</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={isSigningIn}
@@ -175,8 +188,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               {isSigningIn
                 ? 'Conectando...'
                 : openedViaReportsLink
-                ? 'Entrar e Enviar Relatório'
-                : 'Entrar'}
+                ? 'Entrar como Ancião / Secretário'
+                : 'Entrar (Apostila e Painel)'}
             </button>
 
             <button
@@ -193,9 +206,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 type="button"
                 disabled={isSigningIn}
                 onClick={() => setShowPortalModal(true)}
-                className="w-full min-h-[48px] px-6 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[46px] px-6 py-2.5 rounded-2xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
-                <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 <span>Escolher entre Apostila ou Relatório</span>
               </button>
             )}
@@ -326,7 +338,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         }}
         onSelectRelatoriosApp={() => {
           dismissPortalModal();
-          if (onSignInForReports) {
+          if (onOpenDirectReports) {
+            onOpenDirectReports();
+          } else if (onSignInForReports) {
             onSignInForReports();
           } else {
             onSignIn();

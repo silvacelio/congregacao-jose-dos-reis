@@ -902,8 +902,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       return;
     }
 
-    if (simpleMode && !matchedRosterEntry) {
-      setFormError('Por favor, toque em seu nome na lista de publicadores cadastrados.');
+    if (simpleMode && !matchedRosterEntry && resolvedName.length < 3) {
+      setFormError('Por favor, selecione seu nome na lista ou digite seu nome completo.');
       setPublisherMenuOpen(true);
       return;
     }
@@ -1358,7 +1358,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               📱 Relatório Mensal
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
-              Congregação José dos Reis · Preencha seu relatório de pregação do mês.
+              Congregação José dos Reis · Escolha seu nome e preencha seu relatório (não precisa de senha ou conta).
             </p>
           </div>
 
@@ -1375,7 +1375,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   Obrigado por colaborar.
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto pt-1">
-                  Seu relatório já foi gravado no banco compartilhado para o secretário e anciãos conferirem.
+                  Seu relatório já foi gravado direto para o secretário confirmar e conferir.
                 </p>
               </div>
               <button

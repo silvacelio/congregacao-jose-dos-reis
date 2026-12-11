@@ -119,7 +119,7 @@ export const PortalSelectorModal: React.FC<PortalSelectorModalProps> = ({
                 onClick={onSelectRelatoriosApp}
                 className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
               >
-                <span>{mode === 'guest' ? 'Entrar nos Relatórios' : 'Abrir Aba Relatórios'}</span>
+                <span>{mode === 'guest' ? 'Enviar Relatório (sem conta)' : 'Abrir Aba Relatórios'}</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </div>

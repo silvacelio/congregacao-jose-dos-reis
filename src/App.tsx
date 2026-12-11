@@ -1929,7 +1929,6 @@ function AppContent() {
   };
 
   const handleSaveServiceReport = async (payload: Omit<ServiceReport, 'id'>) => {
-    if (!firebaseUser) return;
     const safeName = payload.publisherName.trim().slice(0, 120);
     if (safeName.length < 2) {
       showToast('Informe o nome completo do publicador (mínimo 2 caracteres).');
@@ -1937,7 +1936,7 @@ function AppContent() {
     }
     try {
       await addDoc(collection(db, 'serviceReports'), {
-        uid: firebaseUser.uid,
+        uid: firebaseUser ? firebaseUser.uid : 'link-direto',
         publisherName: safeName,
         month: payload.month.trim().slice(0, 20),
         participated: Boolean(payload.participated),
@@ -2119,7 +2118,7 @@ function AppContent() {
         if (linkedPerson?.linkedUserId) {
           recipients.add(linkedPerson.linkedUserId);
         }
-        if (report.uid && report.uid !== firebaseUser.uid) {
+        if (report.uid && report.uid !== firebaseUser.uid && report.uid !== 'link-direto') {
           recipients.add(report.uid);
         }
 
@@ -2259,29 +2258,6 @@ function AppContent() {
     );
   }
 
-  if (!firebaseUser) {
-    return (
-      <div className="relative min-h-screen">
-        <RiverBackground intense />
-        <WelcomeScreen
-          theme={theme}
-          fontScale={fontScale}
-          isSigningIn={isSigningIn}
-          authError={authError}
-          openedViaReportsLink={
-            initialUrlContext.tab === 'relatorios' || initialUrlContext.simpleReportMode
-          }
-          onToggleTheme={handleToggleTheme}
-          onChangeFontScale={handleChangeFontScale}
-          onSignIn={handleSignIn}
-          onSignInForReports={handleSignInForReports}
-          onCreateAccount={handleCreateAccount}
-        />
-        <OfflineIndicator />
-      </div>
-    );
-  }
-
   if (simpleReportMode) {
     return (
       <div className="relative min-h-screen flex flex-col">
@@ -2313,7 +2289,7 @@ function AppContent() {
                   <Moon className="w-4 h-4 text-[#0e6ba8]" />
                 )}
               </button>
-              {isElder && (
+              {isElder ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -2328,7 +2304,18 @@ function AppContent() {
                 >
                   Painel Completo
                 </button>
-              )}
+              ) : !firebaseUser ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSimpleReportMode(false);
+                    void handleSignInForReports();
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Entrar (Anciãos)
+                </button>
+              ) : null}
             </div>
           </div>
         </header>
@@ -2359,6 +2346,30 @@ function AppContent() {
             {toastMessage}
           </div>
         )}
+        <OfflineIndicator />
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return (
+      <div className="relative min-h-screen">
+        <RiverBackground intense />
+        <WelcomeScreen
+          theme={theme}
+          fontScale={fontScale}
+          isSigningIn={isSigningIn}
+          authError={authError}
+          openedViaReportsLink={
+            initialUrlContext.tab === 'relatorios' || initialUrlContext.simpleReportMode
+          }
+          onToggleTheme={handleToggleTheme}
+          onChangeFontScale={handleChangeFontScale}
+          onSignIn={handleSignIn}
+          onSignInForReports={handleSignInForReports}
+          onOpenDirectReports={() => setSimpleReportMode(true)}
+          onCreateAccount={handleCreateAccount}
+        />
         <OfflineIndicator />
       </div>
     );
