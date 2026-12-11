@@ -6,9 +6,11 @@ import {
   ChevronDown,
   Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FolderCog,
   Info,
+  Link2,
   MessageCircle,
   Plus,
   Search,
@@ -169,7 +171,12 @@ function parseSafeNumber(raw: string): number {
 type RosterPrivilege = 'Ancião' | 'Servo Ministerial' | 'Pioneiro Regular' | 'Publicador';
 type StatusFilter = 'todos' | 'recebidas' | 'pendentes';
 type ReviewViewTab = 'acompanhamento' | 'fila';
-type ElderReportsSection = 'relatorios' | 'visitas' | 'cartoes_s21' | 'assistencia';
+type ElderReportsSection =
+  | 'relatorios'
+  | 'visitas'
+  | 'cartoes_s21'
+  | 'assistencia'
+  | 'enviar_relatorio';
 
 interface RosterEntry {
   key: string;
@@ -1430,6 +1437,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 { id: 'visitas', label: 'Visitas aos Grupos' },
                 { id: 'cartoes_s21', label: 'Cartões S-21' },
                 { id: 'assistencia', label: 'Assistência (S-88)' },
+                { id: 'enviar_relatorio', label: 'Enviar Relatório' },
               ] as { id: ElderReportsSection; label: string }[]
             ).map((sec) => {
               const active = activeSection === sec.id;
@@ -1494,6 +1502,191 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           onSaveAttendance={onSaveAttendance ?? (async () => {})}
           onDeleteAttendance={onDeleteAttendance ?? (async () => {})}
         />
+      ) : isElder && activeSection === 'enviar_relatorio' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Direct Link + 5 Groups Share Column */}
+          <div className="lg:col-span-7 space-y-5">
+            <section className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-emerald-500/70 dark:border-emerald-600/60 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Link2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Link Oficial para Enviar aos Irmãos</span>
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                    Este é o link único da congregação. Basta copiar e enviar nos grupos do WhatsApp.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <label
+                    htmlFor="enviar-month-select"
+                    className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                  >
+                    Mês:
+                  </label>
+                  <select
+                    id="enviar-month-select"
+                    value={trackingMonth}
+                    onChange={(e) => {
+                      setTrackingMonth(e.target.value);
+                      setSelectedMonth(e.target.value);
+                    }}
+                    className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white"
+                  >
+                    {MONTHS_LIST.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-4 space-y-3">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                  Link direto para os publicadores
+                </p>
+                <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-emerald-900 dark:text-emerald-100 break-all select-all">
+                  {buildReportLink()}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyGroupMessage('link')}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {copiedGroupNum === 'link' ? (
+                      <>
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>Link Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 shrink-0" />
+                        <span>Copiar Link</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenGroupWhatsApp('all')}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b5687] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>Enviar Aviso no WhatsApp</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyGroupMessage('all')}
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {copiedGroupNum === 'all' ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Aviso Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 shrink-0" />
+                        <span>Copiar Aviso Geral</span>
+                      </>
+                    )}
+                  </button>
+
+                  <a
+                    href={buildReportLink()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                    <span>Abrir Página de Envio</span>
+                  </a>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Enviar link por Grupo de Serviço ({trackingMonthLabel})
+                  </h3>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includePendingNamesInMsg}
+                      onChange={(e) => setIncludePendingNamesInMsg(e.target.checked)}
+                      className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>Incluir quem ainda falta</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {groupSummaries.map((g) => (
+                    <div
+                      key={g.groupNumber}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 flex flex-col justify-between gap-2.5"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {g.name}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
+                          {g.total > 0
+                            ? `${g.receivedCount}/${g.total} recebidos · ${g.pendingCount} faltam`
+                            : 'Sem irmãos vinculados'}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyGroupMessage(g.groupNumber)}
+                          className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          {copiedGroupNum === g.groupNumber ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>Copiado</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5 shrink-0" />
+                              <span>Copiar Msg</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenGroupWhatsApp(g.groupNumber)}
+                          className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>WhatsApp</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* Direct Report Submission Form */}
+          <div
+            ref={formCardRef}
+            className="lg:col-span-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm"
+          >
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+              <Plus className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Enviar / Lançar Relatório</span>
+            </h2>
+            {renderReportFormBody()}
+          </div>
+        </div>
       ) : (
         <>
           {/* Congregation KPI Strip + Sync Info (Elders / Secretary) */}
