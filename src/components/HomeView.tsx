@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   AppTab,
+  ServiceReport,
   UserNotification,
   UserProfile,
   WeekSchedule,
@@ -29,6 +30,7 @@ interface HomeViewProps {
   workbook?: WeekWorkbook;
   schedule?: WeekSchedule;
   notifications: UserNotification[];
+  unconfirmedServiceReports?: ServiceReport[];
   onNavigateTab: (tab: AppTab) => void;
   onOpenNoteForPart: (partId: string, partTitle: string) => void;
   onSeedInitialData: () => Promise<void>;
@@ -55,6 +57,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   workbook,
   schedule,
   notifications,
+  unconfirmedServiceReports = [],
   onNavigateTab,
   onOpenNoteForPart,
   onSeedInitialData,
@@ -252,6 +255,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
       </section>
+
+      {isElder && unconfirmedServiceReports.length > 0 && (
+        <section
+          aria-label="Relatórios de serviço recebidos aguardando confirmação"
+          className="rounded-2xl bg-emerald-50/95 dark:bg-emerald-950/45 border border-emerald-200 dark:border-emerald-800 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-100 font-bold text-sm sm:text-base">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>
+                {unconfirmedServiceReports.length === 1
+                  ? '1 relatório de serviço recebido aguardando conferência'
+                  : `${unconfirmedServiceReports.length} relatórios de serviço recebidos aguardando conferência`}
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-emerald-800 dark:text-emerald-200 leading-relaxed">
+              Últimos envios:{' '}
+              {unconfirmedServiceReports
+                .slice(0, 4)
+                .map((r) => `${r.publisherName} (${r.month})`)
+                .join(' · ')}
+              {unconfirmedServiceReports.length > 4
+                ? ` e mais ${unconfirmedServiceReports.length - 4}`
+                : ''}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('relatorios')}
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Ver e Confirmar em Relatórios
+          </button>
+        </section>
+      )}
 
       {/* Empty State / Elder Quick Start */}
       {weeks.length === 0 && (

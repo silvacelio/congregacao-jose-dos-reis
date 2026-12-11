@@ -91,6 +91,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 const BOOTSTRAPPED_ELDER_EMAILS = new Set([
   'silvaevangcelio@gmail.com',
   'afnapoleao@hotmail.com',
+  'marcoscatharinalemos@gmail.com',
 ]);
 
 function getInitialUrlContext(): {
@@ -184,6 +185,8 @@ function AppContent() {
   const autoSyncedRef = useRef(false);
   const cleanedBibleReadingTitleRef = useRef(false);
   const migratedFieldGroupNamesRef = useRef(false);
+  const knownServiceReportIdsRef = useRef<Set<string>>(new Set());
+  const serviceReportsLoadedRef = useRef(false);
 
   const pendingRegRef = useRef<{
     displayName: string;
@@ -303,17 +306,25 @@ function AppContent() {
             updatedAt: serverTimestamp(),
           });
 
-          if (pendingReg && !isBootstrap) {
-            await setDoc(doc(db, 'registrationRequests', user.uid), {
-              uid: user.uid,
-              displayName: chosenName.slice(0, 120),
-              requestedCategory: pendingReg.requestedCategory,
-              status: 'pendente',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
+            if (pendingReg && !isBootstrap) {
+              await setDoc(doc(db, 'registrationRequests', user.uid), {
+                uid: user.uid,
+                displayName: chosenName.slice(0, 120),
+                requestedCategory: pendingReg.requestedCategory,
+                status: 'pendente',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } else if (isBootstrap) {
+            const existingData = snap.data() as UserProfile;
+            if (existingData.role !== 'anciao') {
+              await updateDoc(userRef, {
+                role: 'anciao',
+                updatedAt: serverTimestamp(),
+              });
+            }
           }
-        }
 
         if (isBootstrap) {
           const elderRef = doc(db, 'elders', user.uid);
@@ -518,6 +529,9 @@ function AppContent() {
           limit(50)
         );
 
+    serviceReportsLoadedRef.current = false;
+    knownServiceReportIdsRef.current = new Set();
+
     const unsubReports = onSnapshot(
       reportsQuery,
       (snap) => {
@@ -531,6 +545,24 @@ function AppContent() {
             const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
             return tb - ta;
           });
+
+        if (isElder) {
+          if (!serviceReportsLoadedRef.current) {
+            serviceReportsLoadedRef.current = true;
+            knownServiceReportIdsRef.current = new Set(list.map((r) => r.id));
+          } else {
+            const newlyArrived = list.filter(
+              (r) => !knownServiceReportIdsRef.current.has(r.id) && !r.secretaryReceived
+            );
+            list.forEach((r) => knownServiceReportIdsRef.current.add(r.id));
+            if (newlyArrived.length === 1) {
+              showToast(`Novo relatório recebido de ${newlyArrived[0].publisherName}!`);
+            } else if (newlyArrived.length > 1) {
+              showToast(`${newlyArrived.length} novos relatórios de serviço recebidos!`);
+            }
+          }
+        }
+
         setServiceReports(list);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'serviceReports')
@@ -1969,6 +2001,10 @@ function AppContent() {
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const unconfirmedServiceReports = useMemo(
+    () => (isElder ? serviceReports.filter((r) => !r.secretaryReceived) : []),
+    [isElder, serviceReports]
+  );
 
   const nextFontScale = (): FontScale => {
     if (fontScale === 'normal') return 'large';
@@ -2120,7 +2156,13 @@ function AppContent() {
                 { id: 'inicio', label: 'Início' },
                 { id: 'apostila', label: 'Apostila' },
                 { id: 'escala', label: 'Escala' },
-                { id: 'relatorios', label: 'Relatórios' },
+                {
+                  id: 'relatorios',
+                  label:
+                    isElder && unconfirmedServiceReports.length > 0
+                      ? `Relatórios (${unconfirmedServiceReports.length})`
+                      : 'Relatórios',
+                },
                 { id: 'oradores', label: 'Oradores' },
                 {
                   id: 'mais',
@@ -2197,6 +2239,7 @@ function AppContent() {
             workbook={currentWorkbook}
             schedule={currentSchedule}
             notifications={notifications}
+            unconfirmedServiceReports={unconfirmedServiceReports}
             onNavigateTab={setActiveTab}
             onOpenNoteForPart={(partId, partTitle) => {
               setActiveNoteTarget({ partId, partTitle });
@@ -2329,7 +2372,14 @@ function AppContent() {
             { id: 'inicio', label: 'Início', icon: Home },
             { id: 'apostila', label: 'Apostila', icon: BookOpen },
             { id: 'escala', label: 'Escala', icon: ClipboardList },
-            { id: 'relatorios', label: 'Relatórios', icon: FileSpreadsheet },
+            {
+              id: 'relatorios',
+              label:
+                isElder && unconfirmedServiceReports.length > 0
+                  ? `Relatórios (${unconfirmedServiceReports.length})`
+                  : 'Relatórios',
+              icon: FileSpreadsheet,
+            },
             { id: 'oradores', label: 'Oradores', icon: Users },
             {
               id: 'mais',
