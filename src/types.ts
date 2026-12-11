@@ -22,6 +22,33 @@ export interface ServiceReport {
   createdAt?: unknown;
 }
 
+export interface MeetingAttendance {
+  monthKey: string; // e.g. "2026-12"
+  midweekWeeks: number[];
+  midweekMeetings: number;
+  midweekTotal: number;
+  weekendWeeks: number[];
+  weekendMeetings: number;
+  weekendTotal: number;
+  notes: string;
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface GroupVisit {
+  id: string;
+  groupNumber: number; // 1..5
+  groupName: string;
+  visitDate: string; // YYYY-MM-DD
+  status: 'agendada' | 'realizada';
+  overseerName: string;
+  notes: string;
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface FieldServiceGroup {
   groupId: string; // e.g. "grupo-1".."grupo-5"
   groupNumber: number; // 1..5

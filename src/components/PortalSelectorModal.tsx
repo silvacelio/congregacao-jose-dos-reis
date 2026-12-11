@@ -1,7 +1,5 @@
 import React from 'react';
-import { ArrowRight, BookOpen, ExternalLink, FileSpreadsheet, X } from 'lucide-react';
-
-export const EXTERNAL_REPORTS_PORTAL_URL = 'https://relatorio-congregacao.vercel.app';
+import { ArrowRight, BookOpen, FileSpreadsheet, X } from 'lucide-react';
 
 interface PortalSelectorModalProps {
   isOpen: boolean;
@@ -11,7 +9,6 @@ interface PortalSelectorModalProps {
   onSelectApostila: () => void;
   onSelectRelatoriosApp: () => void;
   onCreateAccount?: () => void;
-  onOpenExternalPortal?: () => void;
 }
 
 export const PortalSelectorModal: React.FC<PortalSelectorModalProps> = ({
@@ -22,7 +19,6 @@ export const PortalSelectorModal: React.FC<PortalSelectorModalProps> = ({
   onSelectApostila,
   onSelectRelatoriosApp,
   onCreateAccount,
-  onOpenExternalPortal,
 }) => {
   if (!isOpen) return null;
 
@@ -46,7 +42,7 @@ export const PortalSelectorModal: React.FC<PortalSelectorModalProps> = ({
               Qual sistema deseja acessar?
             </h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-              Escolha entre a Apostila Vida e Ministério ou os Relatórios de Serviço da congregação.
+              Tudo está unificado neste mesmo aplicativo. Escolha por onde começar:
             </p>
           </div>
           <button
@@ -108,10 +104,10 @@ export const PortalSelectorModal: React.FC<PortalSelectorModalProps> = ({
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Relatório da Congregação
+                  Relatórios e Cartões S-21
                 </h3>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Envio do relatório mensal de campo, acompanhamento de publicadores, grupos e cartões S-21.
+                  Envio do relatório mensal, 5 grupos de serviço, Cartões S-21 e Assistência às Reuniões.
                 </p>
               </div>
             </div>
@@ -126,17 +122,6 @@ export const PortalSelectorModal: React.FC<PortalSelectorModalProps> = ({
                 <span>{mode === 'guest' ? 'Entrar nos Relatórios' : 'Abrir Aba Relatórios'}</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
-
-              <a
-                href={EXTERNAL_REPORTS_PORTAL_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={onOpenExternalPortal}
-                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-1.5"
-              >
-                <span>Abrir Portal Completo (S-21)</span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              </a>
             </div>
           </div>
         </div>

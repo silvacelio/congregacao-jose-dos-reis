@@ -47,6 +47,8 @@ import {
   CircuitVisitReport,
   FieldServiceGroup,
   FontScale,
+  GroupVisit,
+  MeetingAttendance,
   Participant,
   ParticipantCategory,
   RegistrationRequest,
@@ -173,6 +175,8 @@ function AppContent() {
   const [circuitVisits, setCircuitVisits] = useState<CircuitVisitReport[]>([]);
   const [serviceReports, setServiceReports] = useState<ServiceReport[]>([]);
   const [fieldGroups, setFieldGroups] = useState<FieldServiceGroup[]>([]);
+  const [groupVisits, setGroupVisits] = useState<GroupVisit[]>([]);
+  const [meetingAttendance, setMeetingAttendance] = useState<MeetingAttendance[]>([]);
   const [speakerAssignments, setSpeakerAssignments] = useState<SpeakerAssignment[]>([]);
 
   const [activeNoteTarget, setActiveNoteTarget] = useState<{
@@ -268,6 +272,8 @@ function AppContent() {
         setCircuitVisits([]);
         setServiceReports([]);
         setFieldGroups([]);
+        setGroupVisits([]);
+        setMeetingAttendance([]);
         setSpeakerAssignments([]);
         setAuthReady(true);
         return;
@@ -571,6 +577,8 @@ function AppContent() {
     let unsubReqs = () => {};
     let unsubVisits = () => {};
     let unsubFieldGroups = () => {};
+    let unsubGroupVisits = () => {};
+    let unsubAttendance = () => {};
     if (isElder) {
       unsubReqs = onSnapshot(
         query(
@@ -609,8 +617,41 @@ function AppContent() {
         },
         (error) => handleFirestoreError(error, OperationType.LIST, 'fieldGroups')
       );
+
+      unsubGroupVisits = onSnapshot(
+        query(
+          collection(db, 'groupVisits'),
+          where('groupNumber', '>=', 1),
+          where('groupNumber', '<=', 5),
+          limit(200)
+        ),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as GroupVisit)
+            .sort((a, b) => (b.visitDate || '').localeCompare(a.visitDate || ''));
+          setGroupVisits(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'groupVisits')
+      );
+
+      unsubAttendance = onSnapshot(
+        query(
+          collection(db, 'meetingAttendance'),
+          where('midweekMeetings', '>=', 0),
+          limit(100)
+        ),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as MeetingAttendance)
+            .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+          setMeetingAttendance(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'meetingAttendance')
+      );
     } else {
       setFieldGroups([]);
+      setGroupVisits([]);
+      setMeetingAttendance([]);
     }
 
     return () => {
@@ -620,6 +661,8 @@ function AppContent() {
       unsubReqs();
       unsubVisits();
       unsubFieldGroups();
+      unsubGroupVisits();
+      unsubAttendance();
     };
   }, [authReady, firebaseUser, isElder]);
 
@@ -1843,6 +1886,36 @@ function AppContent() {
     }
   };
 
+  const handleUpdateServiceReport = async (
+    id: string,
+    patch: Partial<Omit<ServiceReport, 'id' | 'uid' | 'createdAt'>>
+  ) => {
+    if (!firebaseUser || !isElder || !id) return;
+    try {
+      const cleanPatch: Record<string, unknown> = {};
+      if (patch.participated !== undefined) cleanPatch.participated = Boolean(patch.participated);
+      if (patch.hours !== undefined) {
+        cleanPatch.hours = Math.max(0, Math.min(500, Number(patch.hours) || 0));
+      }
+      if (patch.bibleStudies !== undefined) {
+        cleanPatch.bibleStudies = Math.max(0, Math.min(200, Number(patch.bibleStudies) || 0));
+      }
+      if (patch.isAuxiliaryPioneer !== undefined) {
+        cleanPatch.isAuxiliaryPioneer = Boolean(patch.isAuxiliaryPioneer);
+      }
+      if (patch.observations !== undefined) {
+        cleanPatch.observations = patch.observations.trim().slice(0, 1000);
+      }
+      if (patch.status !== undefined) {
+        cleanPatch.status = patch.status === 'duplicado' ? 'duplicado' : 'unico';
+      }
+      await updateDoc(doc(db, 'serviceReports', id), cleanPatch);
+      showToast('Cartão S-21 atualizado.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `serviceReports/${id}`);
+    }
+  };
+
   const handleDeleteServiceReport = async (id: string) => {
     if (!firebaseUser || !id) return;
     try {
@@ -1850,6 +1923,95 @@ function AppContent() {
       showToast('Relatório excluído.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `serviceReports/${id}`);
+    }
+  };
+
+  const handleSaveMeetingAttendance = async (
+    payload: Omit<MeetingAttendance, 'updatedBy' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!firebaseUser || !isElder) return;
+    const safeMonth = /^[0-9]{4}-[0-9]{2}$/.test(payload.monthKey) ? payload.monthKey : '';
+    if (!safeMonth) return;
+
+    const sanitizeWeeks = (arr: number[]) =>
+      Array.from({ length: 5 }, (_, i) =>
+        Math.max(0, Math.min(2000, Math.round(Number(arr[i]) || 0)))
+      );
+
+    const ref = doc(db, 'meetingAttendance', safeMonth);
+    try {
+      const existingSnap = await getDoc(ref);
+      await setDoc(ref, {
+        monthKey: safeMonth,
+        midweekWeeks: sanitizeWeeks(payload.midweekWeeks),
+        midweekMeetings: Math.max(0, Math.min(10, Math.round(payload.midweekMeetings) || 0)),
+        midweekTotal: Math.max(0, Math.min(10000, Math.round(payload.midweekTotal) || 0)),
+        weekendWeeks: sanitizeWeeks(payload.weekendWeeks),
+        weekendMeetings: Math.max(0, Math.min(10, Math.round(payload.weekendMeetings) || 0)),
+        weekendTotal: Math.max(0, Math.min(10000, Math.round(payload.weekendTotal) || 0)),
+        notes: (payload.notes || '').trim().slice(0, 500),
+        updatedBy: firebaseUser.uid,
+        createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Assistência salva e sincronizada.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `meetingAttendance/${safeMonth}`);
+    }
+  };
+
+  const handleDeleteMeetingAttendance = async (monthKey: string) => {
+    if (!firebaseUser || !isElder || !monthKey) return;
+    try {
+      await deleteDoc(doc(db, 'meetingAttendance', monthKey));
+      showToast('Registro de assistência removido.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `meetingAttendance/${monthKey}`);
+    }
+  };
+
+  const handleSaveGroupVisit = async (
+    payload: Omit<GroupVisit, 'updatedBy' | 'createdAt' | 'updatedAt'>
+  ) => {
+    if (!firebaseUser || !isElder) return;
+    const rawId = (payload.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const safeId = rawId.length >= 4 ? rawId : `vg-${Date.now()}`;
+    const safeGroupNumber = Math.max(1, Math.min(5, Math.round(Number(payload.groupNumber) || 1)));
+    const safeDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(payload.visitDate)
+      ? payload.visitDate
+      : new Date().toISOString().slice(0, 10);
+    const safeGroupName = (payload.groupName || resolveFieldGroupName(safeGroupNumber))
+      .trim()
+      .slice(0, 80);
+
+    const ref = doc(db, 'groupVisits', safeId);
+    try {
+      const existingSnap = await getDoc(ref);
+      await setDoc(ref, {
+        id: safeId,
+        groupNumber: safeGroupNumber,
+        groupName: safeGroupName.length >= 2 ? safeGroupName : `Grupo ${safeGroupNumber}`,
+        visitDate: safeDate,
+        status: payload.status === 'realizada' ? 'realizada' : 'agendada',
+        overseerName: (payload.overseerName || '').trim().slice(0, 120),
+        notes: (payload.notes || '').trim().slice(0, 1000),
+        updatedBy: firebaseUser.uid,
+        createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Visita ao grupo salva e sincronizada.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `groupVisits/${safeId}`);
+    }
+  };
+
+  const handleDeleteGroupVisit = async (visitId: string) => {
+    if (!firebaseUser || !isElder || !visitId) return;
+    try {
+      await deleteDoc(doc(db, 'groupVisits', visitId));
+      showToast('Visita ao grupo removida.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `groupVisits/${visitId}`);
     }
   };
 
@@ -2311,12 +2473,19 @@ function AppContent() {
             onLoadParticipantPhone={loadParticipantPhone}
             reports={serviceReports}
             fieldGroups={fieldGroups}
+            groupVisits={groupVisits}
+            meetingAttendance={meetingAttendance}
             initialMonth={initialUrlContext.reportMonth}
             initialGroupNumber={initialUrlContext.groupNumber}
             onSaveReport={handleSaveServiceReport}
+            onUpdateReport={handleUpdateServiceReport}
             onDeleteReport={handleDeleteServiceReport}
             onConfirmReports={handleConfirmServiceReports}
             onSaveFieldGroups={handleSaveFieldGroups}
+            onSaveGroupVisit={handleSaveGroupVisit}
+            onDeleteGroupVisit={handleDeleteGroupVisit}
+            onSaveAttendance={handleSaveMeetingAttendance}
+            onDeleteAttendance={handleDeleteMeetingAttendance}
           />
         )}
 
@@ -2432,7 +2601,6 @@ function AppContent() {
           dismissPortalSelector();
           setActiveTab('relatorios');
         }}
-        onOpenExternalPortal={dismissPortalSelector}
       />
 
       <OfflineIndicator />

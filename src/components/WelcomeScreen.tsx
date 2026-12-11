@@ -332,7 +332,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             onSignIn();
           }
         }}
-        onOpenExternalPortal={dismissPortalModal}
       />
     </div>
   );

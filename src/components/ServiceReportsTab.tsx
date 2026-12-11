@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Copy,
   Download,
-  ExternalLink,
   FileSpreadsheet,
   FolderCog,
   Info,
@@ -19,8 +18,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { FieldServiceGroup, Participant, ServiceReport } from '../types';
-import { EXTERNAL_REPORTS_PORTAL_URL } from './PortalSelectorModal';
+import { FieldServiceGroup, GroupVisit, MeetingAttendance, Participant, ServiceReport } from '../types';
+import { CartoesS21Panel } from './CartoesS21Panel';
+import { AssistenciaPanel } from './AssistenciaPanel';
+import { VisitasGruposPanel } from './VisitasGruposPanel';
 import {
   DEFAULT_FIELD_GROUP_NAMES,
   OFFICIAL_ELDERS,
@@ -39,9 +40,12 @@ interface ServiceReportsTabProps {
   onLoadParticipantPhone?: (participantId: string) => Promise<string>;
   reports: ServiceReport[];
   fieldGroups: FieldServiceGroup[];
+  groupVisits?: GroupVisit[];
+  meetingAttendance?: MeetingAttendance[];
   initialMonth?: string;
   initialGroupNumber?: number;
   onSaveReport: (report: Omit<ServiceReport, 'id'>) => Promise<void>;
+  onUpdateReport?: (id: string, patch: Partial<Omit<ServiceReport, 'id' | 'uid' | 'createdAt'>>) => Promise<void>;
   onDeleteReport: (id: string) => Promise<void>;
   onConfirmReports?: (reports: ServiceReport[], monthLabel: string) => Promise<void>;
   onSaveFieldGroups: (
@@ -53,6 +57,14 @@ interface ServiceReportsTabProps {
       memberKeys: string[];
     }>
   ) => Promise<void>;
+  onSaveGroupVisit?: (
+    payload: Omit<GroupVisit, 'updatedBy' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  onDeleteGroupVisit?: (visitId: string) => Promise<void>;
+  onSaveAttendance?: (
+    payload: Omit<MeetingAttendance, 'updatedBy' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  onDeleteAttendance?: (monthKey: string) => Promise<void>;
 }
 
 const PUBLIC_APP_ORIGIN = 'https://congregacao-jose-dos-reis.vercel.app';
@@ -157,7 +169,7 @@ function parseSafeNumber(raw: string): number {
 type RosterPrivilege = 'Ancião' | 'Servo Ministerial' | 'Pioneiro Regular' | 'Publicador';
 type StatusFilter = 'todos' | 'recebidas' | 'pendentes';
 type ReviewViewTab = 'acompanhamento' | 'fila';
-type LinkTargetMode = 'synced_app' | 'external_portal';
+type ElderReportsSection = 'relatorios' | 'visitas' | 'cartoes_s21' | 'assistencia';
 
 interface RosterEntry {
   key: string;
@@ -183,12 +195,19 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   onLoadParticipantPhone,
   reports,
   fieldGroups,
+  groupVisits = [],
+  meetingAttendance = [],
   initialMonth,
   initialGroupNumber,
   onSaveReport,
+  onUpdateReport,
   onDeleteReport,
   onConfirmReports,
   onSaveFieldGroups,
+  onSaveGroupVisit,
+  onDeleteGroupVisit,
+  onSaveAttendance,
+  onDeleteAttendance,
 }) => {
   const defaultMonth = useMemo(() => {
     if (initialMonth && MONTHS_LIST.some((m) => m.value === initialMonth)) {
@@ -212,6 +231,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [simpleSubmittedDone, setSimpleSubmittedDone] = useState(false);
 
+  const [activeSection, setActiveSection] = useState<ElderReportsSection>('relatorios');
   const [reviewTab, setReviewTab] = useState<ReviewViewTab>('acompanhamento');
   const effectiveReviewTab: ReviewViewTab = isElder ? reviewTab : 'fila';
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
@@ -225,7 +245,6 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
 
   // 5 Groups & WhatsApp reminder controls
-  const [linkTargetMode, setLinkTargetMode] = useState<LinkTargetMode>('synced_app');
   const [includePendingNamesInMsg, setIncludePendingNamesInMsg] = useState<boolean>(true);
   const [copiedGroupNum, setCopiedGroupNum] = useState<number | 'all' | 'link' | null>(null);
   const [showGroupEditor, setShowGroupEditor] = useState(false);
@@ -530,9 +549,6 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   );
 
   const buildReportLink = (_groupNum?: number) => {
-    if (linkTargetMode === 'external_portal') {
-      return EXTERNAL_REPORTS_PORTAL_URL;
-    }
     const base = getSyncedAppBaseUrl();
     return `${base}/enviar-relatorio`;
   };
@@ -1391,16 +1407,6 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <a
-              href={EXTERNAL_REPORTS_PORTAL_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>Portal Externo (S-21)</span>
-              <ExternalLink className="w-4 h-4 shrink-0" />
-            </a>
-
             {isElder && duplicateCount > 0 && (
               <div className="flex items-center gap-2 bg-amber-500/30 border border-amber-300/50 px-4 py-2.5 rounded-xl">
                 <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
@@ -1414,25 +1420,95 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             )}
           </div>
         </div>
+
+        {/* Sub-navigation inside unified Reports Tab (Elders / Secretary) */}
+        {isElder && (
+          <div className="mt-5 pt-4 border-t border-white/20 flex flex-wrap gap-2">
+            {(
+              [
+                { id: 'relatorios', label: 'Relatórios & 5 Grupos' },
+                { id: 'visitas', label: 'Visitas aos Grupos' },
+                { id: 'cartoes_s21', label: 'Cartões S-21' },
+                { id: 'assistencia', label: 'Assistência (S-88)' },
+              ] as { id: ElderReportsSection; label: string }[]
+            ).map((sec) => {
+              const active = activeSection === sec.id;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => setActiveSection(sec.id)}
+                  className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-white text-emerald-800 shadow-sm'
+                      : 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
+                  }`}
+                >
+                  {sec.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Congregation KPI Strip + Sync Info (Elders / Secretary) */}
-      {isElder && (
-        <div className="space-y-3">
-          {/* Sync Guidance + Cross-Month Quick Switch */}
-          <div className="rounded-2xl bg-sky-50/95 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/80 p-4 text-xs sm:text-sm text-sky-950 dark:text-sky-100 space-y-2">
-            <div className="flex items-start gap-2.5">
-              <Info className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec] shrink-0 mt-0.5" />
-              <div className="space-y-1 min-w-0 flex-1 leading-relaxed">
-                <p>
-                  <strong>Sincronização entre Anciãos e Secretário:</strong> tudo o que for enviado{' '}
-                  <strong>aqui nesta aba Relatórios</strong> aparece em tempo real para todos os anciãos.{' '}
-                  <span className="text-sky-800 dark:text-sky-200">
-                    (O botão <strong>Portal Externo S-21</strong> acima abre outro site separado — o que for testado lá fora não vem para cá automaticamente, a menos que você use <strong>Importar CSV</strong> ou envie o link direto deste app abaixo.)
-                  </span>
-                </p>
-              </div>
-            </div>
+      {isElder && activeSection === 'cartoes_s21' ? (
+        <CartoesS21Panel
+          roster={canonicalRoster.map((entry) => {
+            const gNum = publisherGroupMap.get(entry.key);
+            const gName = gNum
+              ? resolvedGroups.find((g) => g.groupNumber === gNum)?.name ||
+                resolveFieldGroupName(gNum)
+              : 'Sem grupo definido';
+            return {
+              key: entry.key,
+              name: entry.name,
+              privilege: entry.privilege,
+              isRegularPioneer: entry.isRegularPioneer,
+              isElderRole: entry.privilege === 'Ancião',
+              isServantRole: entry.privilege === 'Servo Ministerial',
+              groupName: gName,
+            };
+          })}
+          groups={resolvedGroups.map((g) => ({ groupNumber: g.groupNumber, name: g.name }))}
+          reports={reports}
+          onSaveReport={onSaveReport}
+          onUpdateReport={onUpdateReport}
+          onDeleteReport={onDeleteReport}
+        />
+      ) : isElder && activeSection === 'visitas' ? (
+        <VisitasGruposPanel
+          visits={groupVisits}
+          groups={resolvedGroups.map((g) => ({
+            groupNumber: g.groupNumber,
+            name: g.name,
+            overseerName: g.overseerName,
+          }))}
+          onSaveVisit={onSaveGroupVisit ?? (async () => {})}
+          onDeleteVisit={onDeleteGroupVisit ?? (async () => {})}
+        />
+      ) : isElder && activeSection === 'assistencia' ? (
+        <AssistenciaPanel
+          records={meetingAttendance}
+          initialMonthKey={trackingMonth}
+          onSaveAttendance={onSaveAttendance ?? (async () => {})}
+          onDeleteAttendance={onDeleteAttendance ?? (async () => {})}
+        />
+      ) : (
+        <>
+          {/* Congregation KPI Strip + Sync Info (Elders / Secretary) */}
+          {isElder && (
+            <div className="space-y-3">
+              {/* Sync Guidance + Cross-Month Quick Switch */}
+              <div className="rounded-2xl bg-sky-50/95 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800/80 p-4 text-xs sm:text-sm text-sky-950 dark:text-sky-100 space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <Info className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec] shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0 flex-1 leading-relaxed">
+                    <p>
+                      <strong>Sistema 100% unificado e sincronizado:</strong> tudo o que os publicadores enviarem pelo link único aparece na hora aqui nos <strong>Relatórios</strong>, nos <strong>Cartões S-21</strong>, em <strong>Visitas aos Grupos</strong> e na <strong>Assistência (S-88)</strong> para o Coordenador e o Secretário.
+                    </p>
+                  </div>
+                </div>
 
             {activeMonthsSummary.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 pt-1 pl-6">
@@ -1625,30 +1701,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
                     Link único enviado aos 5 grupos:
                   </span>
-                  <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-1">
-                    <button
-                      type="button"
-                      onClick={() => setLinkTargetMode('synced_app')}
-                      className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        linkTargetMode === 'synced_app'
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      /enviar-relatorio (Recomendado)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLinkTargetMode('external_portal')}
-                      className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        linkTargetMode === 'external_portal'
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      Portal Externo (S-21)
-                    </button>
-                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 font-semibold">
+                    {buildReportLink()}
+                  </span>
                 </div>
 
                 <button
@@ -2531,6 +2586,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
