@@ -24,12 +24,17 @@ import {
 import { OFFICIAL_ELDERS, OFFICIAL_MINISTERIAL_SERVANTS, canonicalPublisherKey } from '../utils/workbookTemplates';
 
 interface CartoesS21PanelProps {
-  roster: S21CardPublisherInfo[];
+  roster: Array<S21CardPublisherInfo & { participantId?: string }>;
   groups: { groupNumber: number; name: string }[];
   reports: ServiceReport[];
   onSaveReport: (report: Omit<ServiceReport, 'id'>) => Promise<void>;
   onUpdateReport?: (id: string, patch: Partial<Omit<ServiceReport, 'id' | 'uid' | 'createdAt'>>) => Promise<void>;
   onDeleteReport: (id: string) => Promise<void>;
+  onRenamePublisher?: (payload: {
+    participantId?: string;
+    oldName: string;
+    newName: string;
+  }) => Promise<void>;
 }
 
 export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
@@ -39,6 +44,7 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
   onSaveReport,
   onUpdateReport,
   onDeleteReport,
+  onRenamePublisher,
 }) => {
   const serviceYearOptions = useMemo(() => getServiceYearOptions(), []);
   const [selectedYearId, setSelectedYearId] = useState<string>(() => getDefaultServiceYearId());
@@ -59,6 +65,13 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
   const [editAuxPioneer, setEditAuxPioneer] = useState(false);
   const [editNotes, setEditNotes] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const [renamingPub, setRenamingPub] = useState<{
+    participantId?: string;
+    oldName: string;
+    newName: string;
+  } | null>(null);
+  const [savingRename, setSavingRename] = useState(false);
 
   const selectedYear = useMemo(
     () =>
@@ -384,9 +397,28 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
                   <p className="text-xs font-bold tracking-wide text-[#0e6ba8] dark:text-[#58b4ec] uppercase">
                     Registro de Publicador de Congregação · S-21
                   </p>
-                  <h3 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-                    {enrichedActivePublisher.name}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+                      {enrichedActivePublisher.name}
+                    </h3>
+                    {onRenamePublisher && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRenamingPub({
+                            participantId: enrichedActivePublisher.participantId,
+                            oldName: enrichedActivePublisher.name,
+                            newName: enrichedActivePublisher.name,
+                          })
+                        }
+                        title={`Corrigir nome de ${enrichedActivePublisher.name}`}
+                        className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer print:hidden"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Corrigir nome</span>
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
                     <span>
                       <strong>Grupo:</strong> {enrichedActivePublisher.groupName}
@@ -663,6 +695,88 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
                 className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
                 {savingEdit ? 'Salvando...' : 'Salvar no Cartão'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Corrigir Nome no Cartão S-21 */}
+      {renamingPub && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!onRenamePublisher || renamingPub.newName.trim().length < 2) return;
+              setSavingRename(true);
+              try {
+                await onRenamePublisher({
+                  participantId: renamingPub.participantId,
+                  oldName: renamingPub.oldName,
+                  newName: renamingPub.newName.trim(),
+                });
+                setSelectedPublisherKey(canonicalPublisherKey(renamingPub.newName.trim()));
+                setRenamingPub(null);
+              } finally {
+                setSavingRename(false);
+              }
+            }}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Corrigir Nome do Publicador
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Atualiza o nome na lista, nos grupos, no cartão S-21 e nos relatórios já salvos.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenamingPub(null)}
+                aria-label="Fechar correção de nome"
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Nome completo corrigido
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={renamingPub.newName}
+                onChange={(e) =>
+                  setRenamingPub((prev) => (prev ? { ...prev, newName: e.target.value } : null))
+                }
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRenamingPub(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingRename || renamingPub.newName.trim().length < 2}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {savingRename ? 'Salvando...' : 'Salvar Nome'}
               </button>
             </div>
           </form>

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  Edit3,
   ExternalLink,
   FileSpreadsheet,
   FolderCog,
@@ -20,7 +21,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { FieldServiceGroup, GroupVisit, MeetingAttendance, Participant, ServiceReport } from '../types';
+import {
+  FieldServiceGroup,
+  GroupVisit,
+  MeetingAttendance,
+  Participant,
+  ParticipantCategory,
+  ServiceReport,
+} from '../types';
 import { CartoesS21Panel } from './CartoesS21Panel';
 import { AssistenciaPanel } from './AssistenciaPanel';
 import { VisitasGruposPanel } from './VisitasGruposPanel';
@@ -50,6 +58,12 @@ interface ServiceReportsTabProps {
   onUpdateReport?: (id: string, patch: Partial<Omit<ServiceReport, 'id' | 'uid' | 'createdAt'>>) => Promise<void>;
   onDeleteReport: (id: string) => Promise<void>;
   onDeleteParticipant?: (participantId: string) => Promise<void>;
+  onRenameRosterPerson?: (payload: {
+    participantId?: string;
+    oldName: string;
+    newName: string;
+    newCategory?: ParticipantCategory;
+  }) => Promise<void>;
   onConfirmReports?: (reports: ServiceReport[], monthLabel: string) => Promise<void>;
   onSaveFieldGroups: (
     groups: Array<{
@@ -73,6 +87,18 @@ interface ServiceReportsTabProps {
 const PUBLIC_APP_ORIGIN = 'https://congregacao-jose-dos-reis.vercel.app';
 
 const MONTHS_LIST = [
+  { value: '2025-09', label: 'Setembro de 2025' },
+  { value: '2025-10', label: 'Outubro de 2025' },
+  { value: '2025-11', label: 'Novembro de 2025' },
+  { value: '2025-12', label: 'Dezembro de 2025' },
+  { value: '2026-01', label: 'Janeiro de 2026' },
+  { value: '2026-02', label: 'Fevereiro de 2026' },
+  { value: '2026-03', label: 'Março de 2026' },
+  { value: '2026-04', label: 'Abril de 2026' },
+  { value: '2026-05', label: 'Maio de 2026' },
+  { value: '2026-06', label: 'Junho de 2026' },
+  { value: '2026-07', label: 'Julho de 2026' },
+  { value: '2026-08', label: 'Agosto de 2026' },
   { value: '2026-09', label: 'Setembro de 2026' },
   { value: '2026-10', label: 'Outubro de 2026' },
   { value: '2026-11', label: 'Novembro de 2026' },
@@ -147,11 +173,32 @@ function normalizeHeaderName(text: string): string {
     .trim();
 }
 
+const PT_MONTH_LOOKUP: Record<string, string> = {
+  jan: '01', janeiro: '01',
+  fev: '02', fevereiro: '02',
+  mar: '03', marco: '03',
+  abr: '04', abril: '04',
+  mai: '05', maio: '05',
+  jun: '06', junho: '06',
+  jul: '07', julho: '07',
+  ago: '08', agosto: '08',
+  set: '09', setembro: '09',
+  out: '10', outubro: '10',
+  nov: '11', novembro: '11',
+  dez: '12', dezembro: '12',
+};
+
 function normalizeMonthValue(raw: string, fallbackMonth: string): string {
   const clean = raw.trim();
   if (/^[0-9]{4}-[0-9]{2}$/.test(clean)) return clean;
-  const brMatch = clean.match(/^([0-9]{2})\/([0-9]{4})$/);
-  if (brMatch) return `${brMatch[2]}-${brMatch[1]}`;
+  const brMatch = clean.match(/^([0-9]{1,2})\/([0-9]{4})$/);
+  if (brMatch) return `${brMatch[2]}-${brMatch[1].padStart(2, '0')}`;
+  const ptNorm = normalizeHeaderName(clean);
+  const ptMatch = ptNorm.match(/^([a-z]{3,10})\s*(?:de|\/|-)\s*([0-9]{2,4})$/);
+  if (ptMatch && PT_MONTH_LOOKUP[ptMatch[1]]) {
+    const yr = ptMatch[2].length === 2 ? `20${ptMatch[2]}` : ptMatch[2];
+    return `${yr}-${PT_MONTH_LOOKUP[ptMatch[1]]}`;
+  }
   return fallbackMonth;
 }
 
@@ -211,6 +258,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   onUpdateReport,
   onDeleteReport,
   onDeleteParticipant,
+  onRenameRosterPerson,
   onConfirmReports,
   onSaveFieldGroups,
   onSaveGroupVisit,
@@ -266,6 +314,30 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [confirmingReports, setConfirmingReports] = useState(false);
   const [importingCsvMsg, setImportingCsvMsg] = useState<string | null>(null);
   const [confirmRosterDeleteKey, setConfirmRosterDeleteKey] = useState<string | null>(null);
+
+  // Edit / fix wrong name in Lista / Roster
+  const [editingRosterPerson, setEditingRosterPerson] = useState<{
+    participantId?: string;
+    oldName: string;
+    newName: string;
+    newCategory: ParticipantCategory;
+  } | null>(null);
+  const [savingRosterRename, setSavingRosterRename] = useState(false);
+
+  // Edit / fix submitted report in Lançados / unmatched reports
+  const [editingReport, setEditingReport] = useState<{
+    id: string;
+    publisherName: string;
+    month: string;
+    participated: boolean;
+    hours: number;
+    bibleStudies: number;
+    isAuxiliaryPioneer: boolean;
+    observations: string;
+    status: 'unico' | 'duplicado';
+  } | null>(null);
+  const [editReportMenuOpen, setEditReportMenuOpen] = useState(false);
+  const [savingReportEdit, setSavingReportEdit] = useState(false);
 
   const formCardRef = useRef<HTMLDivElement>(null);
   const hoursInputRef = useRef<HTMLInputElement>(null);
@@ -439,6 +511,20 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     }
     return map;
   }, [monthReports]);
+
+  const rosterKeySet = useMemo(
+    () => new Set(canonicalRoster.map((entry) => entry.key)),
+    [canonicalRoster]
+  );
+
+  const unmatchedMonthReports = useMemo(
+    () =>
+      monthReports.filter((r) => {
+        const k = canonicalPublisherKey(r.publisherName);
+        return !k || !rosterKeySet.has(k);
+      }),
+    [monthReports, rosterKeySet]
+  );
 
   const rosterRows = useMemo(() => {
     return canonicalRoster.map((entry, idx) => {
@@ -791,7 +877,11 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
     setImportingCsvMsg(null);
     try {
-      const rawText = await file.text();
+      const buffer = await file.arrayBuffer();
+      let rawText = new TextDecoder('utf-8').decode(buffer);
+      if (rawText.includes('\uFFFD')) {
+        rawText = new TextDecoder('windows-1252').decode(buffer);
+      }
       const text = rawText.replace(/^\uFEFF/, '');
       const lines = text
         .split(/\r?\n/)
@@ -968,6 +1058,70 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setTimeout(() => hoursInputRef.current?.focus(), 250);
   };
+
+  const openReportEditor = (report: ServiceReport) => {
+    setEditingReport({
+      id: report.id,
+      publisherName: report.publisherName,
+      month: report.month,
+      participated: Boolean(report.participated),
+      hours: Number(report.hours) || 0,
+      bibleStudies: Number(report.bibleStudies) || 0,
+      isAuxiliaryPioneer: Boolean(report.isAuxiliaryPioneer),
+      observations: report.observations || '',
+      status: report.status === 'duplicado' ? 'duplicado' : 'unico',
+    });
+    setEditReportMenuOpen(false);
+  };
+
+  const handleSaveReportEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingReport || !onUpdateReport || editingReport.publisherName.trim().length < 2) return;
+    setSavingReportEdit(true);
+    try {
+      await onUpdateReport(editingReport.id, {
+        publisherName: editingReport.publisherName.trim().slice(0, 120),
+        month: editingReport.month,
+        participated: editingReport.participated,
+        hours: Math.max(0, Math.min(500, Number(editingReport.hours) || 0)),
+        bibleStudies: Math.max(0, Math.min(200, Number(editingReport.bibleStudies) || 0)),
+        isAuxiliaryPioneer: editingReport.isAuxiliaryPioneer,
+        observations: editingReport.observations.trim().slice(0, 1000),
+        status: editingReport.status,
+      });
+      setEditingReport(null);
+    } finally {
+      setSavingReportEdit(false);
+    }
+  };
+
+  const handleSaveRosterRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRosterPerson || !onRenameRosterPerson || editingRosterPerson.newName.trim().length < 2) {
+      return;
+    }
+    setSavingRosterRename(true);
+    try {
+      await onRenameRosterPerson({
+        participantId: editingRosterPerson.participantId,
+        oldName: editingRosterPerson.oldName,
+        newName: editingRosterPerson.newName.trim(),
+        newCategory: editingRosterPerson.newCategory,
+      });
+      setEditingRosterPerson(null);
+    } finally {
+      setSavingRosterRename(false);
+    }
+  };
+
+  const editReportRosterChoices = useMemo(() => {
+    if (!editingReport) return [];
+    const q = normalizeHeaderName(editingReport.publisherName);
+    if (!q) return canonicalRoster.slice(0, 40);
+    return canonicalRoster
+      .filter((entry) => normalizeHeaderName(entry.name).includes(q))
+      .slice(0, 40);
+  }, [canonicalRoster, editingReport]);
 
   const exportCsv = () => {
     if (isElder && effectiveReviewTab === 'acompanhamento') {
@@ -1479,6 +1633,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               isElderRole: entry.privilege === 'Ancião',
               isServantRole: entry.privilege === 'Servo Ministerial',
               groupName: gName,
+              participantId: entry.participantId,
             };
           })}
           groups={resolvedGroups.map((g) => ({ groupNumber: g.groupNumber, name: g.name }))}
@@ -1486,6 +1641,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           onSaveReport={onSaveReport}
           onUpdateReport={onUpdateReport}
           onDeleteReport={onDeleteReport}
+          onRenamePublisher={onRenameRosterPerson}
         />
       ) : isElder && activeSection === 'visitas' ? (
         <VisitasGruposPanel
@@ -2279,6 +2435,55 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </div>
           </div>
 
+          {/* Unmatched / Misspelled Reports Banner in Lista */}
+          {isElder && effectiveReviewTab === 'acompanhamento' && unmatchedMonthReports.length > 0 && (
+            <div className="mb-4 rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-700 p-3.5 space-y-2">
+              <div className="flex items-start gap-2 text-xs text-amber-950 dark:text-amber-100">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {unmatchedMonthReports.length} relatório(s) de {trackingMonthLabel} com nome diferente da lista oficial:
+                  </p>
+                  <p className="text-amber-900/90 dark:text-amber-200/90">
+                    Corrija o nome para vincular ao publicador certo na lista e no Cartão S-21.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 pl-6">
+                {unmatchedMonthReports.map((ur) => (
+                  <div
+                    key={ur.id}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs"
+                  >
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {ur.publisherName}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                      ({ur.participated ? `${ur.hours}h` : 'Não pregou'})
+                    </span>
+                    {onUpdateReport && (
+                      <button
+                        type="button"
+                        onClick={() => openReportEditor(ur)}
+                        className="px-2 py-0.5 rounded-lg bg-[#0e6ba8] hover:bg-[#0b588c] text-white font-semibold cursor-pointer"
+                      >
+                        Corrigir nome
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteReport(ur.id)}
+                      title={`Excluir relatório de ${ur.publisherName}`}
+                      className="text-rose-600 hover:underline font-semibold cursor-pointer"
+                    >
+                      Excluir
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Table */}
           <div className="flex-1 overflow-x-auto">
             {isElder && effectiveReviewTab === 'acompanhamento' ? (
@@ -2449,6 +2654,31 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                               {row.received ? 'Novo envio' : 'Registrar'}
                             </button>
 
+                            {onRenameRosterPerson && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingRosterPerson({
+                                    participantId: row.participantId,
+                                    oldName: row.name,
+                                    newName: row.name,
+                                    newCategory:
+                                      row.privilege === 'Ancião'
+                                        ? 'anciao'
+                                        : row.privilege === 'Servo Ministerial'
+                                        ? 'servo_ministerial'
+                                        : 'estudante',
+                                  })
+                                }
+                                title={`Corrigir nome de ${row.name}`}
+                                aria-label={`Corrigir nome de ${row.name}`}
+                                className="min-h-[34px] px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Editar</span>
+                              </button>
+                            )}
+
                             {(row.received && row.latestReport) ||
                             (!row.received && row.participantId && onDeleteParticipant) ? (
                               confirmRosterDeleteKey === row.key ? (
@@ -2615,6 +2845,18 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                                 <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                                 <span>Recibo</span>
                               </button>
+                              {onUpdateReport && (
+                                <button
+                                  type="button"
+                                  onClick={() => openReportEditor(r)}
+                                  title={`Editar nome ou dados de ${r.publisherName}`}
+                                  aria-label={`Editar relatório de ${r.publisherName}`}
+                                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Editar</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => void onDeleteReport(r.id)}
@@ -2829,6 +3071,353 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Corrigir Nome / Cadastro na Lista */}
+      {isElder && editingRosterPerson && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rename-roster-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleSaveRosterRename}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="rename-roster-title"
+                  className="text-lg font-bold text-slate-900 dark:text-white"
+                >
+                  Corrigir Nome na Lista
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Atualiza o nome na Lista de Publicadores, nos 5 Grupos, nos Cartões S-21 e nos relatórios já enviados.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRosterPerson(null)}
+                aria-label="Fechar correção de nome"
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="rename-roster-input"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Nome completo corrigido
+              </label>
+              <input
+                id="rename-roster-input"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={editingRosterPerson.newName}
+                onChange={(e) =>
+                  setEditingRosterPerson((prev) =>
+                    prev ? { ...prev, newName: e.target.value } : null
+                  )
+                }
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="rename-roster-cat"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Designação / Categoria
+              </label>
+              <select
+                id="rename-roster-cat"
+                value={editingRosterPerson.newCategory}
+                onChange={(e) =>
+                  setEditingRosterPerson((prev) =>
+                    prev
+                      ? { ...prev, newCategory: e.target.value as ParticipantCategory }
+                      : null
+                  )
+                }
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+              >
+                <option value="estudante">Publicador</option>
+                <option value="servo_ministerial">Servo Ministerial</option>
+                <option value="anciao">Ancião</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingRosterPerson(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingRosterRename || editingRosterPerson.newName.trim().length < 2}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {savingRosterRename ? 'Salvando...' : 'Salvar Alteração'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Editar Relatório Enviado (Lançados / Nome Errado) */}
+      {isElder && editingReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-report-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleSaveReportEdit}
+            className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="edit-report-title"
+                  className="text-lg font-bold text-slate-900 dark:text-white"
+                >
+                  Editar Relatório Enviado
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Corrija o nome do publicador, o mês ou os números lançados.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingReport(null)}
+                aria-label="Fechar edição do relatório"
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <label
+                htmlFor="edit-report-name"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Nome do Publicador *
+              </label>
+              <input
+                id="edit-report-name"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={editingReport.publisherName}
+                onFocus={() => setEditReportMenuOpen(true)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditingReport((prev) => (prev ? { ...prev, publisherName: val } : null));
+                  setEditReportMenuOpen(true);
+                }}
+                placeholder="Digite ou escolha o nome da lista oficial..."
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]"
+              />
+              {editReportMenuOpen && editReportRosterChoices.length > 0 && (
+                <div className="mt-1.5 max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800">
+                  {editReportRosterChoices.map((entry) => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      onClick={() => {
+                        setEditingReport((prev) =>
+                          prev ? { ...prev, publisherName: entry.name } : null
+                        );
+                        setEditReportMenuOpen(false);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs text-slate-800 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="font-medium truncate">{entry.name}</span>
+                      <span className="text-[11px] text-slate-500 shrink-0">{entry.privilege}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="edit-report-month"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Mês de Referência
+                </label>
+                <select
+                  id="edit-report-month"
+                  value={editingReport.month}
+                  onChange={(e) =>
+                    setEditingReport((prev) => (prev ? { ...prev, month: e.target.value } : null))
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-white"
+                >
+                  {MONTHS_LIST.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-report-status"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Status
+                </label>
+                <select
+                  id="edit-report-status"
+                  value={editingReport.status}
+                  onChange={(e) =>
+                    setEditingReport((prev) =>
+                      prev
+                        ? { ...prev, status: e.target.value === 'duplicado' ? 'duplicado' : 'unico' }
+                        : null
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="unico">Único</option>
+                  <option value="duplicado">Duplicado</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Participou da pregação neste mês?
+              </span>
+              <div className="flex gap-4">
+                <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="radio"
+                    checked={editingReport.participated === true}
+                    onChange={() =>
+                      setEditingReport((prev) => (prev ? { ...prev, participated: true } : null))
+                    }
+                    className="w-4 h-4 text-emerald-600"
+                  />
+                  Sim
+                </label>
+                <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="radio"
+                    checked={editingReport.participated === false}
+                    onChange={() =>
+                      setEditingReport((prev) => (prev ? { ...prev, participated: false } : null))
+                    }
+                    className="w-4 h-4 text-emerald-600"
+                  />
+                  Não
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Horas
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  value={editingReport.hours}
+                  onChange={(e) =>
+                    setEditingReport((prev) =>
+                      prev ? { ...prev, hours: Number(e.target.value) } : null
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Estudos Bíblicos
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="200"
+                  value={editingReport.bibleStudies}
+                  onChange={(e) =>
+                    setEditingReport((prev) =>
+                      prev ? { ...prev, bibleStudies: Number(e.target.value) } : null
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editingReport.isAuxiliaryPioneer}
+                onChange={(e) =>
+                  setEditingReport((prev) =>
+                    prev ? { ...prev, isAuxiliaryPioneer: e.target.checked } : null
+                  )
+                }
+                className="w-4 h-4 rounded text-emerald-600"
+              />
+              Pioneiro Auxiliar (Sim)
+            </label>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Observações
+              </label>
+              <textarea
+                rows={2}
+                value={editingReport.observations}
+                onChange={(e) =>
+                  setEditingReport((prev) =>
+                    prev ? { ...prev, observations: e.target.value } : null
+                  )
+                }
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white resize-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingReport(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingReportEdit || editingReport.publisherName.trim().length < 2}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {savingReportEdit ? 'Salvando...' : 'Salvar Relatório'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
         </>

@@ -1330,6 +1330,42 @@ function AppContent() {
           updatePayload.linkedUserId = payload.linkedUserId;
         }
         await updateDoc(ref, updatePayload);
+        const oldName = typeof existingData?.name === 'string' ? existingData.name.trim() : '';
+        const newName = payload.name.trim();
+        if (oldName && newName && oldName !== newName) {
+          const oldKey = canonicalPublisherKey(oldName);
+          const newKey = canonicalPublisherKey(newName);
+          const syncBatch = writeBatch(db);
+          let hasSyncOps = false;
+          if (oldKey && newKey && oldKey !== newKey) {
+            for (const g of fieldGroups) {
+              if (g.memberKeys.includes(oldKey)) {
+                syncBatch.update(doc(db, 'fieldGroups', g.groupId), {
+                  memberKeys: Array.from(
+                    new Set(g.memberKeys.map((k) => (k === oldKey ? newKey : k)))
+                  ).slice(0, 60),
+                  updatedBy: firebaseUser.uid,
+                  updatedAt: serverTimestamp(),
+                });
+                hasSyncOps = true;
+              }
+            }
+          }
+          for (const r of serviceReports) {
+            if (
+              (oldKey && canonicalPublisherKey(r.publisherName) === oldKey) ||
+              r.publisherName.trim().toLowerCase() === oldName.toLowerCase()
+            ) {
+              if (r.publisherName.trim() !== newName) {
+                syncBatch.update(doc(db, 'serviceReports', r.id), { publisherName: newName });
+                hasSyncOps = true;
+              }
+            }
+          }
+          if (hasSyncOps) {
+            await syncBatch.commit();
+          }
+        }
         showToast('Dados do participante atualizados.');
       } else {
         const createdRef = await addDoc(collection(db, 'participants'), {
@@ -1413,6 +1449,122 @@ function AppContent() {
       showToast(`${toDelete.length} cadastro(s) duplicado(s) removido(s) com sucesso.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, 'participants');
+    }
+  };
+
+  const handleRenameRosterPerson = async (payload: {
+    participantId?: string;
+    oldName: string;
+    newName: string;
+    newCategory?: ParticipantCategory;
+  }) => {
+    if (!firebaseUser || !isElder) return;
+    const safeNewName = payload.newName.trim().slice(0, 120);
+    const safeOldName = payload.oldName.trim();
+    if (safeNewName.length < 2) {
+      showToast('Informe um nome válido (mínimo 2 caracteres).');
+      return;
+    }
+
+    const oldKey = canonicalPublisherKey(safeOldName);
+    const newKey = canonicalPublisherKey(safeNewName);
+
+    try {
+      let currentBatch = writeBatch(db);
+      let opCount = 0;
+      const batches = [currentBatch];
+      const pushOp = (fn: (b: ReturnType<typeof writeBatch>) => void) => {
+        if (opCount >= 400) {
+          currentBatch = writeBatch(db);
+          batches.push(currentBatch);
+          opCount = 0;
+        }
+        fn(currentBatch);
+        opCount += 1;
+      };
+
+      const matchedParticipants = participants.filter(
+        (p) =>
+          (payload.participantId && p.id === payload.participantId) ||
+          (oldKey && canonicalPublisherKey(p.name) === oldKey) ||
+          p.name.trim().toLowerCase() === safeOldName.toLowerCase()
+      );
+
+      if (matchedParticipants.length > 0) {
+        for (const p of matchedParticipants) {
+          const nextCat = payload.newCategory ?? p.category;
+          pushOp((b) =>
+            b.update(doc(db, 'participants', p.id), {
+              name: safeNewName,
+              category: nextCat,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      } else {
+        const nextCat: ParticipantCategory = payload.newCategory ?? 'estudante';
+        const allowedParts: AllowedPartKey[] =
+          nextCat === 'anciao'
+            ? ['presidente', 'oracao', 'tesouros', 'joias', 'vida_crista', 'estudo_dirigente', 'estudo_leitor']
+            : nextCat === 'servo_ministerial'
+            ? ['oracao', 'tesouros', 'joias', 'vida_crista', 'estudo_leitor']
+            : ['leitura', 'ministerio'];
+        const newRef = doc(collection(db, 'participants'));
+        pushOp((b) =>
+          b.set(newRef, {
+            name: safeNewName,
+            category: nextCat,
+            active: true,
+            allowedParts,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      if (oldKey && newKey && oldKey !== newKey) {
+        for (const g of fieldGroups) {
+          if (g.memberKeys.includes(oldKey)) {
+            const updatedKeys = Array.from(
+              new Set(g.memberKeys.map((k) => (k === oldKey ? newKey : k)))
+            ).slice(0, 60);
+            pushOp((b) =>
+              b.update(doc(db, 'fieldGroups', g.groupId), {
+                memberKeys: updatedKeys,
+                updatedBy: firebaseUser.uid,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+        }
+      }
+
+      const matchingReports = serviceReports.filter(
+        (r) =>
+          (oldKey && canonicalPublisherKey(r.publisherName) === oldKey) ||
+          r.publisherName.trim().toLowerCase() === safeOldName.toLowerCase()
+      );
+      for (const r of matchingReports) {
+        if (r.publisherName.trim() !== safeNewName) {
+          pushOp((b) =>
+            b.update(doc(db, 'serviceReports', r.id), {
+              publisherName: safeNewName,
+            })
+          );
+        }
+      }
+
+      for (const b of batches) {
+        await b.commit();
+      }
+
+      showToast(
+        matchingReports.length > 0
+          ? `Nome alterado para "${safeNewName}" (${matchingReports.length} relatório(s) atualizado(s)).`
+          : `Nome alterado para "${safeNewName}" com sucesso.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'participants');
     }
   };
 
@@ -1548,20 +1700,14 @@ function AppContent() {
     }
   };
 
-  // Auto-populate the 101 official congregation members for Elders if empty or outdated
+  // Auto-populate the 101 official congregation members for Elders only when empty or containing placeholders
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || !participantsLoaded) return;
     if (autoSyncedRef.current) return;
     const normalize = (s: string) => s.trim().toLowerCase();
-    const existingSet = new Set(participants.map((p) => normalize(p.name)));
     const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
     const hasPlaceholders = participants.some((p) => placeholderSet.has(normalize(p.name)));
-    const officialMissing = [
-      ...OFFICIAL_ELDERS,
-      ...OFFICIAL_MINISTERIAL_SERVANTS,
-      ...OFFICIAL_PUBLISHERS,
-    ].some((name) => !existingSet.has(normalize(name)));
-    if (participants.length === 0 || hasPlaceholders || officialMissing) {
+    if (participants.length === 0 || hasPlaceholders) {
       autoSyncedRef.current = true;
       void handleSyncOfficialRoster(true);
     }
@@ -1961,6 +2107,18 @@ function AppContent() {
     if (!firebaseUser || !isElder || !id) return;
     try {
       const cleanPatch: Record<string, unknown> = {};
+      if (patch.publisherName !== undefined) {
+        const safeName = patch.publisherName.trim().slice(0, 120);
+        if (safeName.length >= 2) {
+          cleanPatch.publisherName = safeName;
+        }
+      }
+      if (patch.month !== undefined) {
+        const safeMonth = patch.month.trim();
+        if (/^[0-9]{4}-[0-9]{2}$/.test(safeMonth)) {
+          cleanPatch.month = safeMonth;
+        }
+      }
       if (patch.participated !== undefined) cleanPatch.participated = Boolean(patch.participated);
       if (patch.hours !== undefined) {
         cleanPatch.hours = Math.max(0, Math.min(500, Number(patch.hours) || 0));
@@ -1978,7 +2136,7 @@ function AppContent() {
         cleanPatch.status = patch.status === 'duplicado' ? 'duplicado' : 'unico';
       }
       await updateDoc(doc(db, 'serviceReports', id), cleanPatch);
-      showToast('Cartão S-21 atualizado.');
+      showToast('Relatório atualizado.');
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `serviceReports/${id}`);
     }
@@ -2561,6 +2719,7 @@ function AppContent() {
             onUpdateReport={handleUpdateServiceReport}
             onDeleteReport={handleDeleteServiceReport}
             onDeleteParticipant={handleDeleteParticipant}
+            onRenameRosterPerson={handleRenameRosterPerson}
             onConfirmReports={handleConfirmServiceReports}
             onSaveFieldGroups={handleSaveFieldGroups}
             onSaveGroupVisit={handleSaveGroupVisit}
