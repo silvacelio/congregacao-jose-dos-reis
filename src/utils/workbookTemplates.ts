@@ -949,8 +949,6 @@ export const OFFICIAL_REPORT_ALIASES: Record<string, string> = {
 };
 
 export const REGULAR_PIONEER_KEYS = new Set<string>([
-  'marcos catharina',
-  'marcos catharina lemos',
 ]);
 
 export function canonicalPublisherKey(name: string): string {
