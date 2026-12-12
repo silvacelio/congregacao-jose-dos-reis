@@ -771,9 +771,13 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     const link = buildReportLink(row.groupNumber ?? undefined);
     const message = [
       `Olá, ${row.name.split(' ')[0]}! Tudo bem?`,
-      `Lembrete carinhoso do seu *Relatório de Serviço de Campo* de *${trackingMonthLabel}*.`,
-      `Você pode enviar direto por aqui:`,
+      ``,
+      `Lembrete carinhoso do seu *Relatório de Serviço de Campo* de *${trackingMonthLabel}* (Congregação José dos Reis - Nº 32078).`,
+      ``,
+      `Você pode preencher e enviar em menos de 1 minuto pelo link:`,
       link,
+      ``,
+      `Muito obrigado pelo seu zelo e colaboração!`,
     ].join('\n');
 
     const waUrl = intlPhone
@@ -1151,6 +1155,19 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   }, [canonicalRoster, editingReport]);
 
   const exportCsv = () => {
+    const downloadCsv = (filename: string, content: string) => {
+      // BOM (\uFEFF) ensures Excel opens accents (ã, ç, é) correctly without garbled text
+      const blob = new Blob(['\uFEFF' + content], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    };
+
     if (isElder && effectiveReviewTab === 'acompanhamento') {
       const headers = [
         '#',
@@ -1169,28 +1186,21 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         row.index,
         row.groupNumber
           ? `"${resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name || resolveFieldGroupName(row.groupNumber)}"`
-          : 'Sem grupo',
+          : '"Sem grupo"',
         `"${row.name}"`,
-        `"${row.privilege}"`,
-        trackingMonth,
-        row.received ? (row.hasDuplicate ? 'SIM (Duplicado)' : 'SIM') : 'NÃO',
-        row.latestReport ? (row.latestReport.participated ? 'Sim' : 'Não') : '—',
-        row.latestReport && row.latestReport.hours > 0 ? row.latestReport.hours : '—',
+        `"${row.isElder && row.isRegularPioneer ? 'Ancião · Pioneiro Regular' : row.privilege}"`,
+        `"${trackingMonth}"`,
+        `"${row.received ? (row.hasDuplicate ? 'SIM (Duplicado)' : 'SIM') : 'NÃO'}"`,
+        `"${row.latestReport ? (row.latestReport.participated ? 'Sim' : 'Não') : '—'}"`,
+        row.latestReport && row.latestReport.hours > 0 ? row.latestReport.hours : 0,
         row.latestReport && row.latestReport.bibleStudies > 0
           ? row.latestReport.bibleStudies
-          : '—',
-        row.latestReport?.isAuxiliaryPioneer ? 'Sim' : '—',
-        `"${row.latestReport?.observations || ''}"`,
+          : 0,
+        `"${row.latestReport?.isAuxiliaryPioneer ? 'Sim' : 'Não'}"`,
+        `"${(row.latestReport?.observations || '').replace(/"/g, '""')}"`,
       ]);
-      const csvContent =
-        'data:text/csv;charset=utf-8,' +
-        [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-      const link = document.createElement('a');
-      link.setAttribute('href', encodeURI(csvContent));
-      link.setAttribute('download', `acompanhamento_relatorios_${trackingMonth}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const csvContent = [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\r\n');
+      downloadCsv(`acompanhamento_relatorios_${trackingMonth}.csv`, csvContent);
       return;
     }
 
@@ -1206,25 +1216,18 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       'Recebido pelo Secretário',
     ];
     const rows = filteredReports.map((r) => [
-      r.month,
+      `"${r.month}"`,
       `"${r.publisherName}"`,
-      r.participated ? 'Sim' : 'Não',
+      `"${r.participated ? 'Sim' : 'Não'}"`,
       r.hours,
       r.bibleStudies,
-      r.isAuxiliaryPioneer ? 'Sim' : 'Não',
-      `"${r.observations || ''}"`,
-      isReportDuplicate(r) ? 'Duplicado' : 'Único',
-      r.secretaryReceived ? `Sim (${r.receivedByName || 'Secretário'})` : 'Aguardando',
+      `"${r.isAuxiliaryPioneer ? 'Sim' : 'Não'}"`,
+      `"${(r.observations || '').replace(/"/g, '""')}"`,
+      `"${isReportDuplicate(r) ? 'Duplicado' : 'Único'}"`,
+      `"${r.secretaryReceived ? `Sim (${r.receivedByName || 'Secretário'})` : 'Aguardando'}"`,
     ]);
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const link = document.createElement('a');
-    link.setAttribute('href', encodeURI(csvContent));
-    link.setAttribute('download', `relatorios_ministerio_${selectedMonth}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const csvContent = [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\r\n');
+    downloadCsv(`relatorios_ministerio_${selectedMonth}.csv`, csvContent);
   };
 
   // Filtered roster for Group Editor Modal
@@ -1543,7 +1546,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               📱 Relatório Mensal
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
-              Congregação José dos Reis · Escolha seu nome e preencha seu relatório (não precisa de senha ou conta).
+              Congregação José dos Reis (Nº 32078) · Escolha seu nome e preencha seu relatório (não precisa de senha ou conta).
             </p>
           </div>
 
@@ -2328,10 +2331,11 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               <button
                 type="button"
                 onClick={exportCsv}
+                title="Baixar planilha compatível com Microsoft Excel (CSV)"
                 className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Exportar CSV</span>
+                <span>Exportar para Excel</span>
               </button>
             </div>
           </div>
@@ -2651,11 +2655,12 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleRemindIndividual(row)}
-                                title={`Cobrar relatório de ${row.name} via WhatsApp`}
-                                aria-label={`Cobrar relatório de ${row.name} via WhatsApp`}
-                                className="min-h-[34px] min-w-[34px] px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                title={`Lembrar ${row.name} de enviar relatório pelo WhatsApp`}
+                                aria-label={`Lembrar ${row.name} de enviar relatório pelo WhatsApp`}
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
                               >
-                                <MessageCircle className="w-3.5 h-3.5" />
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>Lembrar no WhatsApp</span>
                               </button>
                             ) : (
                               <>
