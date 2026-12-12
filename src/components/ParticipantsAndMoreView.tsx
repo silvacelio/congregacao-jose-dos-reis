@@ -201,7 +201,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   const openEditParticipant = (p: Participant) => {
     const cached = participantPhones[p.id] ?? '';
     const isRegPioneer =
-      Boolean(p.isRegularPioneer) || REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(p.name));
+      typeof p.isRegularPioneer === 'boolean'
+        ? p.isRegularPioneer
+        : REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(p.name));
     setEditingParticipant({
       id: p.id,
       name: p.name,
@@ -657,8 +659,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                         </p>
                         <p className="text-sm text-slate-600 dark:text-slate-400">
                           {CATEGORY_LABELS[p.category]}
-                          {(Boolean(p.isRegularPioneer) ||
-                            REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(p.name))) && (
+                          {(typeof p.isRegularPioneer === 'boolean'
+                            ? p.isRegularPioneer
+                            : REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(p.name))) && (
                             <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
                               {' '}
                               · Pioneiro Regular
@@ -899,8 +902,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {CATEGORY_LABELS[selectedParticipant.category]}
-                  {(Boolean(selectedParticipant.isRegularPioneer) ||
-                    REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(selectedParticipant.name))) &&
+                  {(typeof selectedParticipant.isRegularPioneer === 'boolean'
+                    ? selectedParticipant.isRegularPioneer
+                    : REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(selectedParticipant.name))) &&
                     ' · Pioneiro Regular'}
                 </p>
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white">

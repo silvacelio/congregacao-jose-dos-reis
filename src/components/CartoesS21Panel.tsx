@@ -86,6 +86,9 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
     return roster.filter((pub) => {
       if (groupFilter !== 'todos' && pub.groupName !== groupFilter) return false;
       if (privilegeFilter !== 'todos') {
+        if (privilegeFilter === 'Ancião e Pioneiro Regular' && !(pub.isElderRole && pub.isRegularPioneer)) {
+          return false;
+        }
         if (privilegeFilter === 'Pioneiro Regular' && !pub.isRegularPioneer) return false;
         if (privilegeFilter === 'Ancião' && !(pub.privilege === 'Ancião' || pub.isElderRole)) return false;
         if (privilegeFilter === 'Servo Ministerial' && !(pub.privilege === 'Servo Ministerial' || pub.isServantRole)) return false;
@@ -122,8 +125,14 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
     if (!activePublisher) return null;
     return {
       ...activePublisher,
-      isElderRole: activePublisher.isElderRole || elderKeysSet.has(activePublisher.key),
-      isServantRole: activePublisher.isServantRole || servantKeysSet.has(activePublisher.key),
+      isElderRole:
+        typeof activePublisher.isElderRole === 'boolean'
+          ? activePublisher.isElderRole
+          : elderKeysSet.has(activePublisher.key),
+      isServantRole:
+        typeof activePublisher.isServantRole === 'boolean'
+          ? activePublisher.isServantRole
+          : servantKeysSet.has(activePublisher.key),
     };
   }, [activePublisher, elderKeysSet, servantKeysSet]);
 
@@ -276,8 +285,14 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
                 exportBatchS21Pdf(
                   filteredRoster.map((p) => ({
                     ...p,
-                    isElderRole: p.isElderRole || elderKeysSet.has(p.key),
-                    isServantRole: p.isServantRole || servantKeysSet.has(p.key),
+                    isElderRole:
+                      typeof p.isElderRole === 'boolean'
+                        ? p.isElderRole
+                        : elderKeysSet.has(p.key),
+                    isServantRole:
+                      typeof p.isServantRole === 'boolean'
+                        ? p.isServantRole
+                        : servantKeysSet.has(p.key),
                   })),
                   reports,
                   selectedYear,
@@ -334,6 +349,7 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
           >
             <option value="todos">Todos os privilégios</option>
             <option value="Ancião">Ancião</option>
+            <option value="Ancião e Pioneiro Regular">Ancião e Pioneiro Regular</option>
             <option value="Servo Ministerial">Servo Ministerial</option>
             <option value="Pioneiro Regular">Pioneiro Regular</option>
             <option value="Publicador">Publicador</option>

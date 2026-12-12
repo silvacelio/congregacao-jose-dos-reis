@@ -71,6 +71,7 @@ import {
   findCurrentWeekIndex,
   getInitialParticipantsSeed,
   getInitialWorkbookSeed,
+  LEGACY_REPLACED_SEED_NAMES,
   OFFICIAL_ELDERS,
   OFFICIAL_MINISTERIAL_SERVANTS,
   OFFICIAL_PUBLISHERS,
@@ -1580,10 +1581,112 @@ function AppContent() {
     }
   };
 
+  const handleBulkUpdatePrivileges = async (
+    updates: Array<{
+      participantId?: string;
+      name: string;
+      category: ParticipantCategory;
+      isRegularPioneer: boolean;
+    }>
+  ) => {
+    if (!firebaseUser || !isElder || updates.length === 0) return;
+    try {
+      const elderAllowed: AllowedPartKey[] = [
+        'presidente',
+        'oracao',
+        'tesouros',
+        'joias',
+        'vida_crista',
+        'estudo_dirigente',
+        'estudo_leitor',
+      ];
+      const servantAllowed: AllowedPartKey[] = [
+        'oracao',
+        'tesouros',
+        'joias',
+        'vida_crista',
+        'estudo_leitor',
+      ];
+      const publisherAllowed: AllowedPartKey[] = ['leitura', 'ministerio'];
+
+      const getAllowedForCat = (cat: ParticipantCategory) =>
+        cat === 'anciao'
+          ? elderAllowed
+          : cat === 'servo_ministerial'
+          ? servantAllowed
+          : publisherAllowed;
+
+      let currentBatch = writeBatch(db);
+      let opCount = 0;
+      const batches = [currentBatch];
+      const pushOp = (fn: (b: ReturnType<typeof writeBatch>) => void) => {
+        if (opCount >= 400) {
+          currentBatch = writeBatch(db);
+          batches.push(currentBatch);
+          opCount = 0;
+        }
+        fn(currentBatch);
+        opCount += 1;
+      };
+
+      for (const item of updates) {
+        const key = canonicalPublisherKey(item.name);
+        const existing = participants.find(
+          (p) =>
+            (item.participantId && p.id === item.participantId) ||
+            (key && canonicalPublisherKey(p.name) === key)
+        );
+        if (existing) {
+          const nextAllowed =
+            existing.category !== item.category
+              ? getAllowedForCat(item.category)
+              : existing.allowedParts?.length
+              ? existing.allowedParts
+              : getAllowedForCat(item.category);
+          pushOp((b) =>
+            b.update(doc(db, 'participants', existing.id), {
+              category: item.category,
+              allowedParts: nextAllowed,
+              isRegularPioneer: item.isRegularPioneer,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        } else {
+          const newRef = doc(collection(db, 'participants'));
+          pushOp((b) =>
+            b.set(newRef, {
+              name: item.name.trim().slice(0, 120),
+              category: item.category,
+              active: true,
+              allowedParts: getAllowedForCat(item.category),
+              isRegularPioneer: item.isRegularPioneer,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      }
+
+      for (const b of batches) {
+        await b.commit();
+      }
+      showToast(`Privilégios atualizados para ${updates.length} irmão(s).`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'participants');
+    }
+  };
+
   const handleSyncOfficialRoster = async (silent = false) => {
     if (!firebaseUser || !isElder) return;
     try {
       const normalize = (s: string) => canonicalPublisherKey(s);
+      const rawNorm = (s: string) =>
+        s
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase();
       const score = (p: Participant) =>
         (p.linkedUserId ? 10000 : 0) +
         (p.lastAssignedPart ? 100 : 0) +
@@ -1669,7 +1772,10 @@ function AppContent() {
           );
         } else {
           keptIds.add(existing.id);
-          const nextIsPioneer = Boolean(existing.isRegularPioneer) || entry.isRegularPioneer;
+          const nextIsPioneer =
+            typeof existing.isRegularPioneer === 'boolean'
+              ? existing.isRegularPioneer
+              : entry.isRegularPioneer;
           if (
             existing.category !== entry.category ||
             !existing.active ||
@@ -1696,14 +1802,24 @@ function AppContent() {
       const seenNormalized = new Set<string>();
       for (const p of prioritizedParticipants) {
         const norm = normalize(p.name);
+        const raw = rawNorm(p.name);
         const isPlaceholder = placeholderSet.has(norm) && !officialNameSet.has(norm);
-        const isRemoved = REMOVED_OFFICIAL_NAMES.has(norm);
+        const isRemoved = REMOVED_OFFICIAL_NAMES.has(norm) || REMOVED_OFFICIAL_NAMES.has(raw);
+        const isLegacyReplaced =
+          (LEGACY_REPLACED_SEED_NAMES.has(norm) || LEGACY_REPLACED_SEED_NAMES.has(raw)) &&
+          !officialNameSet.has(norm);
         const isDuplicateOfficial =
           officialNameSet.has(norm) && !keptIds.has(p.id);
         const isDuplicateCustom =
           !officialNameSet.has(norm) && seenNormalized.has(norm);
         seenNormalized.add(norm);
-        if (isPlaceholder || isRemoved || isDuplicateOfficial || isDuplicateCustom) {
+        if (
+          isPlaceholder ||
+          isRemoved ||
+          isLegacyReplaced ||
+          isDuplicateOfficial ||
+          isDuplicateCustom
+        ) {
           const ref = doc(db, 'participants', p.id);
           pushOp((b) => b.delete(ref));
         }
@@ -1714,7 +1830,7 @@ function AppContent() {
       }
 
       if (!silent) {
-        showToast('Diretório oficial da congregação sincronizado com sucesso.');
+        showToast('Lista oficial do secretário sincronizada com sucesso.');
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'participants');
@@ -1725,20 +1841,20 @@ function AppContent() {
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || !participantsLoaded) return;
     if (autoSyncedRef.current) return;
-    const ROSTER_SYNC_KEY = 'jr_official_roster_v5';
+    const ROSTER_SYNC_KEY = 'jr_official_roster_v6';
     const normalize = (s: string) => s.trim().toLowerCase();
     const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
     const hasPlaceholders = participants.some((p) => placeholderSet.has(normalize(p.name)));
     const hasRemoved = participants.some((p) =>
       REMOVED_OFFICIAL_NAMES.has(canonicalPublisherKey(p.name))
     );
-    let alreadySyncedV5 = false;
+    let alreadySyncedV6 = false;
     try {
-      alreadySyncedV5 = window.localStorage.getItem(ROSTER_SYNC_KEY) === '1';
+      alreadySyncedV6 = window.localStorage.getItem(ROSTER_SYNC_KEY) === '1';
     } catch {
-      alreadySyncedV5 = false;
+      alreadySyncedV6 = false;
     }
-    if (participants.length === 0 || hasPlaceholders || hasRemoved || !alreadySyncedV5) {
+    if (participants.length === 0 || hasPlaceholders || hasRemoved || !alreadySyncedV6) {
       autoSyncedRef.current = true;
       try {
         window.localStorage.setItem(ROSTER_SYNC_KEY, '1');
@@ -2754,8 +2870,10 @@ function AppContent() {
             onSaveReport={handleSaveServiceReport}
             onUpdateReport={handleUpdateServiceReport}
             onDeleteReport={handleDeleteServiceReport}
+            onSaveParticipant={handleSaveParticipant}
             onDeleteParticipant={handleDeleteParticipant}
             onRenameRosterPerson={handleRenameRosterPerson}
+            onBulkUpdatePrivileges={handleBulkUpdatePrivileges}
             onConfirmReports={handleConfirmServiceReports}
             onSaveFieldGroups={handleSaveFieldGroups}
             onSaveGroupVisit={handleSaveGroupVisit}

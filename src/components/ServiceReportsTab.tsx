@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -14,14 +15,18 @@ import {
   Link2,
   MessageCircle,
   Plus,
+  Save,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import {
+  AllowedPartKey,
   FieldServiceGroup,
   GroupVisit,
   MeetingAttendance,
@@ -58,6 +63,16 @@ interface ServiceReportsTabProps {
   onSaveReport: (report: Omit<ServiceReport, 'id'>) => Promise<void>;
   onUpdateReport?: (id: string, patch: Partial<Omit<ServiceReport, 'id' | 'uid' | 'createdAt'>>) => Promise<void>;
   onDeleteReport: (id: string) => Promise<void>;
+  onSaveParticipant?: (payload: {
+    id?: string;
+    name: string;
+    category: ParticipantCategory;
+    active: boolean;
+    allowedParts: AllowedPartKey[];
+    isRegularPioneer?: boolean;
+    linkedUserId?: string;
+    phone?: string;
+  }) => Promise<void>;
   onDeleteParticipant?: (participantId: string) => Promise<void>;
   onRenameRosterPerson?: (payload: {
     participantId?: string;
@@ -66,6 +81,14 @@ interface ServiceReportsTabProps {
     newCategory?: ParticipantCategory;
     isRegularPioneer?: boolean;
   }) => Promise<void>;
+  onBulkUpdatePrivileges?: (
+    updates: Array<{
+      participantId?: string;
+      name: string;
+      category: ParticipantCategory;
+      isRegularPioneer: boolean;
+    }>
+  ) => Promise<void>;
   onConfirmReports?: (reports: ServiceReport[], monthLabel: string) => Promise<void>;
   onSaveFieldGroups: (
     groups: Array<{
@@ -219,6 +242,10 @@ function parseSafeNumber(raw: string): number {
 }
 
 type RosterPrivilege = 'Ancião' | 'Servo Ministerial' | 'Pioneiro Regular' | 'Publicador';
+type RosterPrivilegeFilter =
+  | 'todos'
+  | RosterPrivilege
+  | 'Ancião e Pioneiro Regular';
 type StatusFilter = 'todos' | 'recebidas' | 'pendentes';
 type ReviewViewTab = 'acompanhamento' | 'fila';
 type ElderReportsSection =
@@ -260,8 +287,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   onSaveReport,
   onUpdateReport,
   onDeleteReport,
+  onSaveParticipant,
   onDeleteParticipant,
   onRenameRosterPerson,
+  onBulkUpdatePrivileges,
   onConfirmReports,
   onSaveFieldGroups,
   onSaveGroupVisit,
@@ -295,7 +324,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [reviewTab, setReviewTab] = useState<ReviewViewTab>('acompanhamento');
   const effectiveReviewTab: ReviewViewTab = isElder ? reviewTab : 'fila';
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
-  const [privilegeFilter, setPrivilegeFilter] = useState<'todos' | RosterPrivilege>('todos');
+  const [privilegeFilter, setPrivilegeFilter] = useState<RosterPrivilegeFilter>('todos');
   const [groupFilter, setGroupFilter] = useState<'todos' | 'sem_grupo' | number>(
     initialGroupNumber && initialGroupNumber >= 1 && initialGroupNumber <= 5
       ? initialGroupNumber
@@ -317,6 +346,26 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [confirmingReports, setConfirmingReports] = useState(false);
   const [importingCsvMsg, setImportingCsvMsg] = useState<string | null>(null);
   const [confirmRosterDeleteKey, setConfirmRosterDeleteKey] = useState<string | null>(null);
+
+  // Add & save new publisher directly in Lista / Form
+  const [addingPerson, setAddingPerson] = useState<{
+    name: string;
+    category: ParticipantCategory;
+    isRegularPioneer: boolean;
+    groupNumber: number | null;
+  } | null>(null);
+  const [savingAddedPerson, setSavingAddedPerson] = useState(false);
+
+  // Privileges manager modal (Anciãos, Servos Ministeriais, Pioneiros Regulares)
+  const [showPrivilegesModal, setShowPrivilegesModal] = useState(false);
+  const [privilegeDrafts, setPrivilegeDrafts] = useState<
+    Record<string, { category: ParticipantCategory; isRegularPioneer: boolean }>
+  >({});
+  const [privModalSearch, setPrivModalSearch] = useState('');
+  const [privModalFilter, setPrivModalFilter] = useState<
+    'todos' | 'pioneiro' | 'anciao' | 'anciao_pioneiro' | 'servo_ministerial'
+  >('todos');
+  const [savingPrivileges, setSavingPrivileges] = useState(false);
 
   // Edit / fix wrong name in Lista / Roster
   const [editingRosterPerson, setEditingRosterPerson] = useState<{
@@ -358,9 +407,12 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       for (const p of activeFromDb) {
         const key = canonicalPublisherKey(p.name);
         if (!key || byKey.has(key) || REMOVED_OFFICIAL_NAMES.has(key)) continue;
-        const isRegularPioneer = Boolean(p.isRegularPioneer) || REGULAR_PIONEER_KEYS.has(key);
-        const isElderRole = p.category === 'anciao' || elderSet.has(key);
-        const isServantRole = p.category === 'servo_ministerial' || servantSet.has(key);
+        const isRegularPioneer =
+          typeof p.isRegularPioneer === 'boolean'
+            ? p.isRegularPioneer
+            : REGULAR_PIONEER_KEYS.has(key);
+        const isElderRole = p.category === 'anciao';
+        const isServantRole = p.category === 'servo_ministerial';
         let privilege: RosterPrivilege = 'Publicador';
         if (isElderRole) {
           privilege = 'Ancião';
@@ -427,12 +479,15 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     const byNum = new Map(fieldGroups.map((g) => [g.groupNumber, g]));
     return [1, 2, 3, 4, 5].map((num) => {
       const saved = byNum.get(num);
+      const rawKeys = Array.isArray(saved?.memberKeys) ? saved.memberKeys : [];
       return {
         groupNumber: num,
         name: resolveFieldGroupName(num, saved?.name),
         overseerName: saved?.overseerName?.trim() || '',
         assistantName: saved?.assistantName?.trim() || '',
-        memberKeys: Array.isArray(saved?.memberKeys) ? saved.memberKeys : [],
+        memberKeys: Array.from(
+          new Set(rawKeys.map((k) => canonicalPublisherKey(k)).filter(Boolean))
+        ),
       };
     });
   }, [fieldGroups]);
@@ -441,8 +496,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     const map = new Map<string, number>();
     for (const g of resolvedGroups) {
       for (const key of g.memberKeys) {
-        if (!map.has(key)) {
-          map.set(key, g.groupNumber);
+        const canon = canonicalPublisherKey(key);
+        if (canon && !map.has(canon)) {
+          map.set(canon, g.groupNumber);
         }
       }
     }
@@ -617,6 +673,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       if (statusFilter === 'recebidas' && !row.received) return false;
       if (statusFilter === 'pendentes' && row.received) return false;
       if (privilegeFilter !== 'todos') {
+        if (privilegeFilter === 'Ancião e Pioneiro Regular' && !(row.isElder && row.isRegularPioneer)) {
+          return false;
+        }
         if (privilegeFilter === 'Pioneiro Regular' && !row.isRegularPioneer) return false;
         if (privilegeFilter === 'Ancião' && !(row.privilege === 'Ancião' || row.isElder)) return false;
         if (privilegeFilter === 'Servo Ministerial' && row.privilege !== 'Servo Ministerial') return false;
@@ -861,11 +920,12 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   };
 
   const assignMemberToGroupDraft = (memberKey: string, targetGroupNum: number | null) => {
+    const canon = canonicalPublisherKey(memberKey);
     setGroupDrafts((prev) =>
       prev.map((g) => {
-        const without = g.memberKeys.filter((k) => k !== memberKey);
+        const without = g.memberKeys.filter((k) => canonicalPublisherKey(k) !== canon);
         if (targetGroupNum === g.groupNumber) {
-          return { ...g, memberKeys: [...without, memberKey] };
+          return { ...g, memberKeys: [...without, canon] };
         }
         return { ...g, memberKeys: without };
       })
@@ -873,14 +933,177 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   };
 
   const handleQuickChangeGroup = async (memberKey: string, targetGroupNum: number | null) => {
+    const canon = canonicalPublisherKey(memberKey);
     const updated = resolvedGroups.map((g) => {
-      const without = g.memberKeys.filter((k) => k !== memberKey);
+      const without = g.memberKeys.filter((k) => canonicalPublisherKey(k) !== canon);
       if (targetGroupNum === g.groupNumber) {
-        return { ...g, memberKeys: [...without, memberKey] };
+        return { ...g, memberKeys: [...without, canon] };
       }
       return { ...g, memberKeys: without };
     });
     await onSaveFieldGroups(updated);
+  };
+
+  const openAddPersonModal = (prefillName = '') => {
+    setAddingPerson({
+      name: prefillName.trim(),
+      category: 'estudante',
+      isRegularPioneer: false,
+      groupNumber: typeof groupFilter === 'number' ? groupFilter : null,
+    });
+  };
+
+  const handleSaveAddedPerson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addingPerson || !onSaveParticipant) return;
+    const cleanName = addingPerson.name.trim().slice(0, 120);
+    if (cleanName.length < 2) return;
+    setSavingAddedPerson(true);
+    try {
+      const allowedParts: AllowedPartKey[] =
+        addingPerson.category === 'anciao'
+          ? ['presidente', 'oracao', 'tesouros', 'joias', 'vida_crista', 'estudo_dirigente', 'estudo_leitor']
+          : addingPerson.category === 'servo_ministerial'
+          ? ['oracao', 'tesouros', 'joias', 'vida_crista', 'estudo_leitor']
+          : ['leitura', 'ministerio'];
+
+      await onSaveParticipant({
+        name: cleanName,
+        category: addingPerson.category,
+        active: true,
+        allowedParts,
+        isRegularPioneer: addingPerson.isRegularPioneer,
+      });
+
+      if (addingPerson.groupNumber !== null) {
+        await handleQuickChangeGroup(canonicalPublisherKey(cleanName), addingPerson.groupNumber);
+      }
+
+      if (publisherName.trim() && canonicalPublisherKey(publisherName) === canonicalPublisherKey(cleanName)) {
+        setPublisherName(cleanName);
+        setPublisherMenuOpen(false);
+      }
+      setAddingPerson(null);
+    } finally {
+      setSavingAddedPerson(false);
+    }
+  };
+
+  const openPrivilegesModal = () => {
+    const initial: Record<string, { category: ParticipantCategory; isRegularPioneer: boolean }> = {};
+    for (const entry of canonicalRoster) {
+      initial[entry.key] = {
+        category: entry.isElder
+          ? 'anciao'
+          : entry.privilege === 'Servo Ministerial'
+          ? 'servo_ministerial'
+          : 'estudante',
+        isRegularPioneer: entry.isRegularPioneer,
+      };
+    }
+    setPrivilegeDrafts(initial);
+    setPrivModalSearch('');
+    setPrivModalFilter('todos');
+    setShowPrivilegesModal(true);
+  };
+
+  const privilegeModalSummary = useMemo(() => {
+    let elders = 0;
+    let servants = 0;
+    let pioneers = 0;
+    let elderPioneers = 0;
+    let changedCount = 0;
+
+    for (const entry of canonicalRoster) {
+      const draft = privilegeDrafts[entry.key];
+      const cat: ParticipantCategory =
+        draft?.category ??
+        (entry.isElder
+          ? 'anciao'
+          : entry.privilege === 'Servo Ministerial'
+          ? 'servo_ministerial'
+          : 'estudante');
+      const isPion = draft ? draft.isRegularPioneer : entry.isRegularPioneer;
+
+      if (cat === 'anciao') elders += 1;
+      if (cat === 'servo_ministerial') servants += 1;
+      if (isPion) pioneers += 1;
+      if (cat === 'anciao' && isPion) elderPioneers += 1;
+
+      const origCat: ParticipantCategory = entry.isElder
+        ? 'anciao'
+        : entry.privilege === 'Servo Ministerial'
+        ? 'servo_ministerial'
+        : 'estudante';
+      if (draft && (draft.category !== origCat || draft.isRegularPioneer !== entry.isRegularPioneer)) {
+        changedCount += 1;
+      }
+    }
+
+    return { elders, servants, pioneers, elderPioneers, changedCount };
+  }, [canonicalRoster, privilegeDrafts]);
+
+  const filteredPrivilegeModalRoster = useMemo(() => {
+    const q = privModalSearch.trim().toLowerCase();
+    return canonicalRoster.filter((entry) => {
+      const draft = privilegeDrafts[entry.key];
+      const cat: ParticipantCategory =
+        draft?.category ??
+        (entry.isElder
+          ? 'anciao'
+          : entry.privilege === 'Servo Ministerial'
+          ? 'servo_ministerial'
+          : 'estudante');
+      const isPion = draft ? draft.isRegularPioneer : entry.isRegularPioneer;
+
+      if (privModalFilter === 'pioneiro' && !isPion) return false;
+      if (privModalFilter === 'anciao' && cat !== 'anciao') return false;
+      if (privModalFilter === 'anciao_pioneiro' && !(cat === 'anciao' && isPion)) return false;
+      if (privModalFilter === 'servo_ministerial' && cat !== 'servo_ministerial') return false;
+      if (q && !entry.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [canonicalRoster, privilegeDrafts, privModalFilter, privModalSearch]);
+
+  const handleSavePrivilegesModal = async () => {
+    if (!onBulkUpdatePrivileges) return;
+    const updates: Array<{
+      participantId?: string;
+      name: string;
+      category: ParticipantCategory;
+      isRegularPioneer: boolean;
+    }> = [];
+
+    for (const entry of canonicalRoster) {
+      const draft = privilegeDrafts[entry.key];
+      if (!draft) continue;
+      const origCat: ParticipantCategory = entry.isElder
+        ? 'anciao'
+        : entry.privilege === 'Servo Ministerial'
+        ? 'servo_ministerial'
+        : 'estudante';
+      if (draft.category !== origCat || draft.isRegularPioneer !== entry.isRegularPioneer) {
+        updates.push({
+          participantId: entry.participantId,
+          name: entry.name,
+          category: draft.category,
+          isRegularPioneer: draft.isRegularPioneer,
+        });
+      }
+    }
+
+    if (updates.length === 0) {
+      setShowPrivilegesModal(false);
+      return;
+    }
+
+    setSavingPrivileges(true);
+    try {
+      await onBulkUpdatePrivileges(updates);
+      setShowPrivilegesModal(false);
+    } finally {
+      setSavingPrivileges(false);
+    }
   };
 
   const handleAutoSplitGroups = () => {
@@ -1354,7 +1577,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </div>
           </div>
 
-          {matchedRosterEntry && (
+          {matchedRosterEntry ? (
             <p className="mt-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               <span>
@@ -1364,6 +1587,24 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   : ''}
               </span>
             </p>
+          ) : (
+            isElder &&
+            onSaveParticipant &&
+            publisherName.trim().length >= 2 && (
+              <div className="mt-2 p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-sky-900 dark:text-sky-100 leading-snug">
+                  <strong>&ldquo;{publisherName.trim()}&rdquo;</strong> ainda não está na lista.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openAddPersonModal(publisherName)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5 shrink-0" />
+                  <span>Salvar nome na lista</span>
+                </button>
+              </div>
+            )
           )}
 
           {publisherMenuOpen && (
@@ -2273,6 +2514,17 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 </div>
               )}
 
+              {isElder && onSaveParticipant && (
+                <button
+                  type="button"
+                  onClick={() => openAddPersonModal('')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>+ Adicionar Nome</span>
+                </button>
+              )}
+
               {isElder && (
                 <>
                   <input
@@ -2354,7 +2606,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           {!isElder && (
             <div className="mb-4 space-y-2">
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Por privacidade, esta conta exibe apenas os relatórios enviados por você. Os anciãos e o secretário acompanham o painel completo dos 101 publicadores.
+                Por privacidade, esta conta exibe apenas os relatórios enviados por você. Os anciãos e o secretário acompanham o painel completo dos {canonicalRoster.length} publicadores.
               </p>
               {myConfirmedReportsCount > 0 && (
                 <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 text-xs flex items-center gap-2">
@@ -2433,7 +2685,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   aria-label="Filtrar por privilégio"
                   value={privilegeFilter}
                   onChange={(e) =>
-                    setPrivilegeFilter(e.target.value as 'todos' | RosterPrivilege)
+                    setPrivilegeFilter(e.target.value as RosterPrivilegeFilter)
                   }
                   className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
                 >
@@ -2441,8 +2693,21 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   <option value="Publicador">Publicador</option>
                   <option value="Pioneiro Regular">Pioneiro Regular</option>
                   <option value="Ancião">Ancião</option>
+                  <option value="Ancião e Pioneiro Regular">Ancião e Pioneiro Regular</option>
                   <option value="Servo Ministerial">Servo Ministerial</option>
                 </select>
+
+                {onBulkUpdatePrivileges && (
+                  <button
+                    type="button"
+                    onClick={openPrivilegesModal}
+                    title="Adicionar ou retirar Anciãos e Pioneiros Regulares"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Privilégios (Anciãos / Pioneiros)</span>
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-2">
@@ -3507,6 +3772,381 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Modal: Adicionar e Salvar Novo Nome na Lista */}
+      {isElder && addingPerson && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-roster-person-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <form
+            onSubmit={handleSaveAddedPerson}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="add-roster-person-title"
+                  className="text-lg font-bold text-slate-900 dark:text-white"
+                >
+                  Adicionar e Salvar Nome na Lista
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  O nome ficará salvo no diretório oficial da congregação, relatórios e Cartões S-21.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddingPerson(null)}
+                aria-label="Fechar janela de adicionar nome"
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="add-person-name-input"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Nome Completo *
+              </label>
+              <input
+                id="add-person-name-input"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={addingPerson.name}
+                onChange={(e) =>
+                  setAddingPerson((prev) => (prev ? { ...prev, name: e.target.value } : null))
+                }
+                placeholder="Digite o nome completo..."
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="add-person-cat-select"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Privilégio / Designação
+                </label>
+                <select
+                  id="add-person-cat-select"
+                  value={addingPerson.category}
+                  onChange={(e) =>
+                    setAddingPerson((prev) =>
+                      prev
+                        ? { ...prev, category: e.target.value as ParticipantCategory }
+                        : null
+                    )
+                  }
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="estudante">Publicador</option>
+                  <option value="servo_ministerial">Servo Ministerial</option>
+                  <option value="anciao">Ancião</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="add-person-group-select"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Grupo de Serviço
+                </label>
+                <select
+                  id="add-person-group-select"
+                  value={addingPerson.groupNumber ?? ''}
+                  onChange={(e) =>
+                    setAddingPerson((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            groupNumber: e.target.value ? Number(e.target.value) : null,
+                          }
+                        : null
+                    )
+                  }
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="">Sem grupo</option>
+                  {resolvedGroups.map((g) => (
+                    <option key={g.groupNumber} value={g.groupNumber}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 space-y-1">
+              <label className="flex items-center gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={addingPerson.isRegularPioneer}
+                  onChange={(e) =>
+                    setAddingPerson((prev) =>
+                      prev ? { ...prev, isRegularPioneer: e.target.checked } : null
+                    )
+                  }
+                  className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  Pioneiro Regular
+                </span>
+              </label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-7">
+                Cumulativo com Ancião, Servo Ministerial ou Publicador.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddingPerson(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingAddedPerson || addingPerson.name.trim().length < 2}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-4 h-4 shrink-0" />
+                <span>{savingAddedPerson ? 'Salvando...' : 'Salvar Nome na Lista'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Gerenciar Privilégios (Adicionar / Retirar Anciãos e Pioneiros Regulares) */}
+      {isElder && showPrivilegesModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="privileges-manager-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-4xl max-h-[92vh] overflow-hidden flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl">
+            <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="privileges-manager-title"
+                  className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2"
+                >
+                  <Award className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Gerenciar Privilégios — Anciãos e Pioneiros Regulares</span>
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Adicione ou retire quem é <strong>Ancião</strong>, <strong>Servo Ministerial</strong> ou <strong>Pioneiro Regular</strong> (inclusive acumulando <strong>Ancião + Pioneiro Regular</strong>).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrivilegesModal(false)}
+                aria-label="Fechar gerenciador de privilégios"
+                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4 flex-1">
+              {/* Live Summary + Quick Filters */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'todos', label: `Todos (${canonicalRoster.length})` },
+                      {
+                        id: 'pioneiro',
+                        label: `Pioneiros Regulares (${privilegeModalSummary.pioneers})`,
+                      },
+                      { id: 'anciao', label: `Anciãos (${privilegeModalSummary.elders})` },
+                      {
+                        id: 'anciao_pioneiro',
+                        label: `Ancião + Pion. Reg. (${privilegeModalSummary.elderPioneers})`,
+                      },
+                      {
+                        id: 'servo_ministerial',
+                        label: `Servos (${privilegeModalSummary.servants})`,
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setPrivModalFilter(f.id)}
+                      className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                        privModalFilter === f.id
+                          ? 'bg-[#0e6ba8] text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative sm:w-64">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={privModalSearch}
+                    onChange={(e) => setPrivModalSearch(e.target.value)}
+                    placeholder="Buscar irmão(ã)..."
+                    className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Interactive Privileges List */}
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                {filteredPrivilegeModalRoster.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    Nenhum nome encontrado com este filtro.
+                  </div>
+                ) : (
+                  filteredPrivilegeModalRoster.map((entry) => {
+                    const draft = privilegeDrafts[entry.key] || {
+                      category: entry.isElder
+                        ? 'anciao'
+                        : entry.privilege === 'Servo Ministerial'
+                        ? 'servo_ministerial'
+                        : 'estudante',
+                      isRegularPioneer: entry.isRegularPioneer,
+                    };
+                    const setEntryDraft = (
+                      patch: Partial<{ category: ParticipantCategory; isRegularPioneer: boolean }>
+                    ) => {
+                      setPrivilegeDrafts((prev) => ({
+                        ...prev,
+                        [entry.key]: {
+                          ...(prev[entry.key] || draft),
+                          ...patch,
+                        },
+                      }));
+                    };
+
+                    return (
+                      <div
+                        key={entry.key}
+                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white dark:bg-slate-900"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {entry.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {draft.category === 'anciao'
+                              ? 'Ancião'
+                              : draft.category === 'servo_ministerial'
+                              ? 'Servo Ministerial'
+                              : 'Publicador'}
+                            {draft.isRegularPioneer ? ' · Pioneiro Regular' : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {(
+                            [
+                              { id: 'estudante', label: 'Publicador' },
+                              { id: 'servo_ministerial', label: 'Servo' },
+                              { id: 'anciao', label: 'Ancião' },
+                            ] as { id: ParticipantCategory; label: string }[]
+                          ).map((roleOpt) => {
+                            const selected = draft.category === roleOpt.id;
+                            return (
+                              <button
+                                key={roleOpt.id}
+                                type="button"
+                                onClick={() => setEntryDraft({ category: roleOpt.id })}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  selected
+                                    ? roleOpt.id === 'anciao'
+                                      ? 'bg-[#0e6ba8] text-white'
+                                      : 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                }`}
+                              >
+                                {roleOpt.label}
+                              </button>
+                            );
+                          })}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEntryDraft({ isRegularPioneer: !draft.isRegularPioneer })
+                            }
+                            aria-pressed={draft.isRegularPioneer}
+                            className={`min-h-[34px] px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer border ${
+                              draft.isRegularPioneer
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-emerald-500'
+                            }`}
+                          >
+                            {draft.isRegularPioneer ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Pioneiro Regular</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-50 dark:bg-slate-900/90">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {privilegeModalSummary.changedCount > 0
+                  ? `${privilegeModalSummary.changedCount} alteração(ões) pronta(s) para salvar`
+                  : 'Nenhuma alteração pendente'}
+              </span>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPrivilegesModal(false)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={savingPrivileges || privilegeModalSummary.changedCount === 0}
+                  onClick={() => void handleSavePrivilegesModal()}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4 shrink-0" />
+                  <span>
+                    {savingPrivileges
+                      ? 'Salvando...'
+                      : `Salvar Privilégios${
+                          privilegeModalSummary.changedCount > 0
+                            ? ` (${privilegeModalSummary.changedCount})`
+                            : ''
+                        }`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
         </>
