@@ -231,6 +231,7 @@ interface RosterEntry {
   name: string;
   privilege: RosterPrivilege;
   isRegularPioneer: boolean;
+  isElder?: boolean;
   participantId?: string;
 }
 
@@ -355,19 +356,22 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         const key = canonicalPublisherKey(p.name);
         if (!key || byKey.has(key)) continue;
         const isRegularPioneer = REGULAR_PIONEER_KEYS.has(key);
+        const isElderRole = p.category === 'anciao' || elderSet.has(key);
+        const isServantRole = p.category === 'servo_ministerial' || servantSet.has(key);
         let privilege: RosterPrivilege = 'Publicador';
-        if (isRegularPioneer) {
-          privilege = 'Pioneiro Regular';
-        } else if (p.category === 'anciao' || elderSet.has(key)) {
+        if (isElderRole) {
           privilege = 'Ancião';
-        } else if (p.category === 'servo_ministerial' || servantSet.has(key)) {
+        } else if (isServantRole) {
           privilege = 'Servo Ministerial';
+        } else if (isRegularPioneer) {
+          privilege = 'Pioneiro Regular';
         }
         byKey.set(key, {
           key,
           name: p.name.trim(),
           privilege,
           isRegularPioneer,
+          isElder: isElderRole,
           participantId: p.id,
         });
       }
@@ -378,8 +382,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         byKey.set(key, {
           key,
           name,
-          privilege: isRegularPioneer ? 'Pioneiro Regular' : 'Ancião',
+          privilege: 'Ancião',
           isRegularPioneer,
+          isElder: true,
         });
       }
       for (const name of OFFICIAL_MINISTERIAL_SERVANTS) {
@@ -390,17 +395,20 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             name,
             privilege: 'Servo Ministerial',
             isRegularPioneer: false,
+            isElder: false,
           });
         }
       }
       for (const name of OFFICIAL_PUBLISHERS) {
         const key = canonicalPublisherKey(name);
         if (!byKey.has(key)) {
+          const isRegularPioneer = REGULAR_PIONEER_KEYS.has(key);
           byKey.set(key, {
             key,
             name,
-            privilege: 'Publicador',
-            isRegularPioneer: false,
+            privilege: isRegularPioneer ? 'Pioneiro Regular' : 'Publicador',
+            isRegularPioneer,
+            isElder: false,
           });
         }
       }
@@ -604,9 +612,17 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     const q = searchTerm.trim().toLowerCase();
     return rosterRows.filter((row) => {
       if (statusFilter === 'recebidas' && !row.received) return false;
-      if (statusFilter === 'pendentes' && row.received) return false;
-      if (privilegeFilter !== 'todos' && row.privilege !== privilegeFilter) return false;
-      if (groupFilter === 'sem_grupo' && row.groupNumber !== null) return false;
+      if (privilegeFilter !== 'todos') {
+        if (privilegeFilter === 'Pioneiro Regular' && !row.isRegularPioneer) return false;
+        if (privilegeFilter === 'Ancião' && !(row.privilege === 'Ancião' || row.isElder)) return false;
+        if (privilegeFilter === 'Servo Ministerial' && row.privilege !== 'Servo Ministerial') return false;
+        if (
+          privilegeFilter === 'Publicador' &&
+          (row.privilege !== 'Publicador' || row.isRegularPioneer || row.isElder)
+        ) {
+          return false;
+        }
+      }
       if (typeof groupFilter === 'number' && row.groupNumber !== groupFilter) return false;
       if (q && !row.name.toLowerCase().includes(q) && !row.privilege.toLowerCase().includes(q)) {
         return false;
@@ -845,6 +861,17 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         return { ...g, memberKeys: without };
       })
     );
+  };
+
+  const handleQuickChangeGroup = async (memberKey: string, targetGroupNum: number | null) => {
+    const updated = resolvedGroups.map((g) => {
+      const without = g.memberKeys.filter((k) => k !== memberKey);
+      if (targetGroupNum === g.groupNumber) {
+        return { ...g, memberKeys: [...without, memberKey] };
+      }
+      return { ...g, memberKeys: without };
+    });
+    await onSaveFieldGroups(updated);
   };
 
   const handleAutoSplitGroups = () => {
@@ -1333,13 +1360,17 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           )}
 
           {publisherMenuOpen && (
-            <div className="mt-1.5 max-h-56 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800 z-20">
+            <div className="mt-1.5 max-h-72 sm:max-h-80 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800 z-20">
+              <div className="sticky top-0 bg-slate-50 dark:bg-slate-800/95 backdrop-blur px-3.5 py-2 border-b border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400 font-medium flex items-center justify-between">
+                <span>{filteredRosterChoices.length} publicadores na congregação</span>
+                <span className="text-[10px] text-slate-400">Role para achar seu nome</span>
+              </div>
               {filteredRosterChoices.length === 0 ? (
                 <div className="px-3.5 py-3 text-xs text-slate-500 dark:text-slate-400">
                   Nenhum publicador encontrado com esse nome.
                 </div>
               ) : (
-                filteredRosterChoices.slice(0, 50).map((entry) => {
+                filteredRosterChoices.map((entry) => {
                   const gNum = publisherGroupMap.get(entry.key);
                   const isSelected = matchedRosterEntry?.key === entry.key;
                   return (
@@ -1630,7 +1661,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               name: entry.name,
               privilege: entry.privilege,
               isRegularPioneer: entry.isRegularPioneer,
-              isElderRole: entry.privilege === 'Ancião',
+              isElderRole: entry.privilege === 'Ancião' || Boolean(entry.isElder),
               isServantRole: entry.privilege === 'Servo Ministerial',
               groupName: gName,
               participantId: entry.participantId,
@@ -2516,25 +2547,46 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                         <td className="py-2.5 px-2.5 text-slate-500 dark:text-slate-400">
                           {row.index}
                         </td>
-                        <td
-                          title={
-                            row.groupNumber
-                              ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)
-                                  ?.name || resolveFieldGroupName(row.groupNumber)
-                              : 'Sem grupo'
-                          }
-                          className="py-2.5 px-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap max-w-[140px] truncate"
-                        >
-                          {row.groupNumber
-                            ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name ||
-                              resolveFieldGroupName(row.groupNumber)
-                            : '—'}
+                        <td className="py-2 px-2 whitespace-nowrap">
+                          {isElder ? (
+                            <select
+                              aria-label={`Grupo de ${row.name}`}
+                              value={row.groupNumber ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                void handleQuickChangeGroup(row.key, val ? Number(val) : null);
+                              }}
+                              className="text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-slate-800 dark:text-slate-100 hover:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer font-medium max-w-[150px] truncate"
+                            >
+                              <option value="">Sem grupo</option>
+                              {resolvedGroups.map((g) => (
+                                <option key={g.groupNumber} value={g.groupNumber}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-slate-600 dark:text-slate-300">
+                              {row.groupNumber
+                                ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name ||
+                                  resolveFieldGroupName(row.groupNumber)
+                                : '—'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2.5 font-semibold text-slate-900 dark:text-white">
                           {row.name}
                         </td>
                         <td className="py-2.5 px-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {row.privilege}
+                          {row.isElder && row.isRegularPioneer ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-sky-800 dark:text-sky-300">
+                              <span>Ancião</span>
+                              <span className="text-slate-400">·</span>
+                              <span className="text-emerald-700 dark:text-emerald-400">Pion. Regular</span>
+                            </span>
+                          ) : (
+                            row.privilege
+                          )}
                         </td>
                         <td className="py-2.5 px-2.5 whitespace-nowrap">
                           {row.received ? (

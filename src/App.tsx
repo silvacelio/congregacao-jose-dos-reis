@@ -75,6 +75,7 @@ import {
   OFFICIAL_MINISTERIAL_SERVANTS,
   OFFICIAL_PUBLISHERS,
   PLACEHOLDER_SEED_NAMES,
+  REMOVED_OFFICIAL_NAMES,
   resolveFieldGroupName,
 } from './utils/workbookTemplates';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -1677,12 +1678,13 @@ function AppContent() {
       for (const p of prioritizedParticipants) {
         const norm = normalize(p.name);
         const isPlaceholder = placeholderSet.has(norm) && !officialNameSet.has(norm);
+        const isRemoved = REMOVED_OFFICIAL_NAMES.has(norm);
         const isDuplicateOfficial =
           officialNameSet.has(norm) && !keptIds.has(p.id);
         const isDuplicateCustom =
           !officialNameSet.has(norm) && seenNormalized.has(norm);
         seenNormalized.add(norm);
-        if (isPlaceholder || isDuplicateOfficial || isDuplicateCustom) {
+        if (isPlaceholder || isRemoved || isDuplicateOfficial || isDuplicateCustom) {
           const ref = doc(db, 'participants', p.id);
           pushOp((b) => b.delete(ref));
         }
@@ -1693,7 +1695,7 @@ function AppContent() {
       }
 
       if (!silent) {
-        showToast('Diretório oficial (101 irmãos) sincronizado com sucesso.');
+        showToast('Diretório oficial da congregação sincronizado com sucesso.');
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'participants');
