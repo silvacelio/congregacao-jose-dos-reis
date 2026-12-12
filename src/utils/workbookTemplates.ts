@@ -950,6 +950,7 @@ export const OFFICIAL_REPORT_ALIASES: Record<string, string> = {
 export const REGULAR_PIONEER_KEYS = new Set<string>([
   'ailton brandao',
   'ailton de oliveira brandao',
+  'valter ramos',
 ]);
 
 export function canonicalPublisherKey(name: string): string {
@@ -963,6 +964,7 @@ export function getInitialParticipantsSeed(): Omit<Participant, 'id' | 'createdA
       name,
       category: 'anciao',
       active: true,
+      isRegularPioneer: REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(name)),
       allowedParts: [
         'presidente',
         'oracao',
@@ -980,6 +982,7 @@ export function getInitialParticipantsSeed(): Omit<Participant, 'id' | 'createdA
       name,
       category: 'servo_ministerial',
       active: true,
+      isRegularPioneer: REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(name)),
       allowedParts: ['oracao', 'tesouros', 'joias', 'vida_crista', 'estudo_leitor'],
     }));
 
@@ -988,6 +991,7 @@ export function getInitialParticipantsSeed(): Omit<Participant, 'id' | 'createdA
       name,
       category: 'estudante',
       active: true,
+      isRegularPioneer: REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(name)),
       allowedParts: ['leitura', 'ministerio'],
     }));
 

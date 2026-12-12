@@ -85,7 +85,17 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
     const q = search.trim().toLowerCase();
     return roster.filter((pub) => {
       if (groupFilter !== 'todos' && pub.groupName !== groupFilter) return false;
-      if (privilegeFilter !== 'todos' && pub.privilege !== privilegeFilter) return false;
+      if (privilegeFilter !== 'todos') {
+        if (privilegeFilter === 'Pioneiro Regular' && !pub.isRegularPioneer) return false;
+        if (privilegeFilter === 'Ancião' && !(pub.privilege === 'Ancião' || pub.isElderRole)) return false;
+        if (privilegeFilter === 'Servo Ministerial' && !(pub.privilege === 'Servo Ministerial' || pub.isServantRole)) return false;
+        if (
+          privilegeFilter === 'Publicador' &&
+          (pub.privilege !== 'Publicador' || pub.isRegularPioneer || pub.isElderRole || pub.isServantRole)
+        ) {
+          return false;
+        }
+      }
       if (q && !pub.name.toLowerCase().includes(q) && !pub.groupName.toLowerCase().includes(q)) {
         return false;
       }
@@ -368,7 +378,12 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
                     <div className="min-w-0">
                       <p className="text-xs sm:text-sm font-semibold truncate">{pub.name}</p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {pub.privilege} · {pub.groupName}
+                        {pub.isElderRole && pub.isRegularPioneer
+                          ? 'Ancião · Pion. Regular'
+                          : pub.isServantRole && pub.isRegularPioneer
+                          ? 'Servo Ministerial · Pion. Regular'
+                          : pub.privilege}{' '}
+                        · {pub.groupName}
                       </p>
                     </div>
                     <span

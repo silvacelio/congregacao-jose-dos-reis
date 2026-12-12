@@ -75,6 +75,7 @@ import {
   OFFICIAL_MINISTERIAL_SERVANTS,
   OFFICIAL_PUBLISHERS,
   PLACEHOLDER_SEED_NAMES,
+  REGULAR_PIONEER_KEYS,
   REMOVED_OFFICIAL_NAMES,
   resolveFieldGroupName,
 } from './utils/workbookTemplates';
@@ -1309,6 +1310,7 @@ function AppContent() {
     category: ParticipantCategory;
     active: boolean;
     allowedParts: AllowedPartKey[];
+    isRegularPioneer?: boolean;
     linkedUserId?: string;
     phone?: string;
   }) => {
@@ -1324,6 +1326,7 @@ function AppContent() {
           category: payload.category,
           active: payload.active,
           allowedParts: payload.allowedParts,
+          isRegularPioneer: Boolean(payload.isRegularPioneer),
           createdAt: existingData?.createdAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -1374,6 +1377,7 @@ function AppContent() {
           category: payload.category,
           active: payload.active,
           allowedParts: payload.allowedParts,
+          isRegularPioneer: Boolean(payload.isRegularPioneer),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1458,6 +1462,7 @@ function AppContent() {
     oldName: string;
     newName: string;
     newCategory?: ParticipantCategory;
+    isRegularPioneer?: boolean;
   }) => {
     if (!firebaseUser || !isElder) return;
     const safeNewName = payload.newName.trim().slice(0, 120);
@@ -1494,10 +1499,15 @@ function AppContent() {
       if (matchedParticipants.length > 0) {
         for (const p of matchedParticipants) {
           const nextCat = payload.newCategory ?? p.category;
+          const isRegPion =
+            payload.isRegularPioneer !== undefined
+              ? payload.isRegularPioneer
+              : Boolean(p.isRegularPioneer);
           pushOp((b) =>
             b.update(doc(db, 'participants', p.id), {
               name: safeNewName,
               category: nextCat,
+              isRegularPioneer: isRegPion,
               updatedAt: serverTimestamp(),
             })
           );
@@ -1515,6 +1525,7 @@ function AppContent() {
           b.set(newRef, {
             name: safeNewName,
             category: nextCat,
+            isRegularPioneer: Boolean(payload.isRegularPioneer),
             active: true,
             allowedParts,
             createdAt: serverTimestamp(),
@@ -1602,21 +1613,25 @@ function AppContent() {
         name: string;
         category: ParticipantCategory;
         allowedParts: AllowedPartKey[];
+        isRegularPioneer: boolean;
       }[] = [
         ...OFFICIAL_ELDERS.map((name) => ({
           name,
           category: 'anciao' as const,
           allowedParts: elderAllowed,
+          isRegularPioneer: REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(name)),
         })),
         ...OFFICIAL_MINISTERIAL_SERVANTS.map((name) => ({
           name,
           category: 'servo_ministerial' as const,
           allowedParts: servantAllowed,
+          isRegularPioneer: REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(name)),
         })),
         ...OFFICIAL_PUBLISHERS.map((name) => ({
           name,
           category: 'estudante' as const,
           allowedParts: publisherAllowed,
+          isRegularPioneer: REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(name)),
         })),
       ];
 
@@ -1647,16 +1662,19 @@ function AppContent() {
               category: entry.category,
               active: true,
               allowedParts: entry.allowedParts,
+              isRegularPioneer: entry.isRegularPioneer,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             })
           );
         } else {
           keptIds.add(existing.id);
+          const nextIsPioneer = Boolean(existing.isRegularPioneer) || entry.isRegularPioneer;
           if (
             existing.category !== entry.category ||
             !existing.active ||
-            existing.name !== entry.name
+            existing.name !== entry.name ||
+            Boolean(existing.isRegularPioneer) !== nextIsPioneer
           ) {
             const ref = doc(db, 'participants', existing.id);
             pushOp((b) =>
@@ -1665,6 +1683,7 @@ function AppContent() {
                 category: entry.category,
                 active: true,
                 allowedParts: entry.allowedParts,
+                isRegularPioneer: nextIsPioneer,
                 updatedAt: serverTimestamp(),
               })
             );
@@ -1702,15 +1721,30 @@ function AppContent() {
     }
   };
 
-  // Auto-populate the 101 official congregation members for Elders only when empty or containing placeholders
+  // Auto-populate and keep official congregation roster synced for Elders
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || !participantsLoaded) return;
     if (autoSyncedRef.current) return;
+    const ROSTER_SYNC_KEY = 'jr_official_roster_v5';
     const normalize = (s: string) => s.trim().toLowerCase();
     const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
     const hasPlaceholders = participants.some((p) => placeholderSet.has(normalize(p.name)));
-    if (participants.length === 0 || hasPlaceholders) {
+    const hasRemoved = participants.some((p) =>
+      REMOVED_OFFICIAL_NAMES.has(canonicalPublisherKey(p.name))
+    );
+    let alreadySyncedV5 = false;
+    try {
+      alreadySyncedV5 = window.localStorage.getItem(ROSTER_SYNC_KEY) === '1';
+    } catch {
+      alreadySyncedV5 = false;
+    }
+    if (participants.length === 0 || hasPlaceholders || hasRemoved || !alreadySyncedV5) {
       autoSyncedRef.current = true;
+      try {
+        window.localStorage.setItem(ROSTER_SYNC_KEY, '1');
+      } catch {
+        // Ignore storage errors
+      }
       void handleSyncOfficialRoster(true);
     }
   }, [authReady, firebaseUser, isElder, participantsLoaded, participants]);

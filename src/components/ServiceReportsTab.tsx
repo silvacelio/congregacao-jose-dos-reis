@@ -38,6 +38,7 @@ import {
   OFFICIAL_MINISTERIAL_SERVANTS,
   OFFICIAL_PUBLISHERS,
   REGULAR_PIONEER_KEYS,
+  REMOVED_OFFICIAL_NAMES,
   canonicalPublisherKey,
   resolveFieldGroupName,
 } from '../utils/workbookTemplates';
@@ -63,6 +64,7 @@ interface ServiceReportsTabProps {
     oldName: string;
     newName: string;
     newCategory?: ParticipantCategory;
+    isRegularPioneer?: boolean;
   }) => Promise<void>;
   onConfirmReports?: (reports: ServiceReport[], monthLabel: string) => Promise<void>;
   onSaveFieldGroups: (
@@ -322,6 +324,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     oldName: string;
     newName: string;
     newCategory: ParticipantCategory;
+    isRegularPioneer: boolean;
   } | null>(null);
   const [savingRosterRename, setSavingRosterRename] = useState(false);
 
@@ -354,8 +357,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     if (activeFromDb.length >= 13) {
       for (const p of activeFromDb) {
         const key = canonicalPublisherKey(p.name);
-        if (!key || byKey.has(key)) continue;
-        const isRegularPioneer = REGULAR_PIONEER_KEYS.has(key);
+        if (!key || byKey.has(key) || REMOVED_OFFICIAL_NAMES.has(key)) continue;
+        const isRegularPioneer = Boolean(p.isRegularPioneer) || REGULAR_PIONEER_KEYS.has(key);
         const isElderRole = p.category === 'anciao' || elderSet.has(key);
         const isServantRole = p.category === 'servo_ministerial' || servantSet.has(key);
         let privilege: RosterPrivilege = 'Publicador';
@@ -612,6 +615,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     const q = searchTerm.trim().toLowerCase();
     return rosterRows.filter((row) => {
       if (statusFilter === 'recebidas' && !row.received) return false;
+      if (statusFilter === 'pendentes' && row.received) return false;
       if (privilegeFilter !== 'todos') {
         if (privilegeFilter === 'Pioneiro Regular' && !row.isRegularPioneer) return false;
         if (privilegeFilter === 'Ancião' && !(row.privilege === 'Ancião' || row.isElder)) return false;
@@ -623,6 +627,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           return false;
         }
       }
+      if (groupFilter === 'sem_grupo' && row.groupNumber !== null) return false;
       if (typeof groupFilter === 'number' && row.groupNumber !== groupFilter) return false;
       if (q && !row.name.toLowerCase().includes(q) && !row.privilege.toLowerCase().includes(q)) {
         return false;
@@ -1138,6 +1143,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         oldName: editingRosterPerson.oldName,
         newName: editingRosterPerson.newName.trim(),
         newCategory: editingRosterPerson.newCategory,
+        isRegularPioneer: editingRosterPerson.isRegularPioneer,
       });
       setEditingRosterPerson(null);
     } finally {
@@ -1148,10 +1154,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const editReportRosterChoices = useMemo(() => {
     if (!editingReport) return [];
     const q = normalizeHeaderName(editingReport.publisherName);
-    if (!q) return canonicalRoster.slice(0, 40);
-    return canonicalRoster
-      .filter((entry) => normalizeHeaderName(entry.name).includes(q))
-      .slice(0, 40);
+    if (!q) return canonicalRoster;
+    return canonicalRoster.filter((entry) => normalizeHeaderName(entry.name).includes(q));
   }, [canonicalRoster, editingReport]);
 
   const exportCsv = () => {
@@ -1188,7 +1192,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           ? `"${resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name || resolveFieldGroupName(row.groupNumber)}"`
           : '"Sem grupo"',
         `"${row.name}"`,
-        `"${row.isElder && row.isRegularPioneer ? 'Ancião · Pioneiro Regular' : row.privilege}"`,
+        `"${row.isElder && row.isRegularPioneer ? 'Ancião · Pioneiro Regular' : row.privilege === 'Servo Ministerial' && row.isRegularPioneer ? 'Servo Ministerial · Pioneiro Regular' : row.privilege}"`,
         `"${trackingMonth}"`,
         `"${row.received ? (row.hasDuplicate ? 'SIM (Duplicado)' : 'SIM') : 'NÃO'}"`,
         `"${row.latestReport ? (row.latestReport.participated ? 'Sim' : 'Não') : '—'}"`,
@@ -2588,6 +2592,12 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                               <span className="text-slate-400">·</span>
                               <span className="text-emerald-700 dark:text-emerald-400">Pion. Regular</span>
                             </span>
+                          ) : row.privilege === 'Servo Ministerial' && row.isRegularPioneer ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
+                              <span>Servo Ministerial</span>
+                              <span className="text-slate-400">·</span>
+                              <span className="text-emerald-700 dark:text-emerald-400">Pion. Regular</span>
+                            </span>
                           ) : (
                             row.privilege
                           )}
@@ -2720,11 +2730,12 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                                     oldName: row.name,
                                     newName: row.name,
                                     newCategory:
-                                      row.privilege === 'Ancião'
+                                      row.privilege === 'Ancião' || Boolean(row.isElder)
                                         ? 'anciao'
                                         : row.privilege === 'Servo Ministerial'
                                         ? 'servo_ministerial'
                                         : 'estudante',
+                                    isRegularPioneer: Boolean(row.isRegularPioneer),
                                   })
                                 }
                                 title={`Corrigir nome de ${row.name}`}
@@ -3211,6 +3222,27 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 <option value="servo_ministerial">Servo Ministerial</option>
                 <option value="anciao">Ancião</option>
               </select>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 space-y-1">
+              <label className="flex items-center gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={editingRosterPerson.isRegularPioneer}
+                  onChange={(e) =>
+                    setEditingRosterPerson((prev) =>
+                      prev ? { ...prev, isRegularPioneer: e.target.checked } : null
+                    )
+                  }
+                  className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  Pioneiro Regular
+                </span>
+              </label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-7">
+                Marque se o irmão é pioneiro regular (pode ser cumulativo com Ancião, Servo ou Publicador).
+              </p>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">

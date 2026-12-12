@@ -130,6 +130,7 @@ export interface Participant {
   category: ParticipantCategory;
   active: boolean;
   allowedParts: AllowedPartKey[];
+  isRegularPioneer?: boolean;
   linkedUserId?: string;
   lastAssignedAt?: string;
   lastAssignedPart?: string;

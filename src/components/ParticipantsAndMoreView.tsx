@@ -40,6 +40,7 @@ import {
   ALLOWED_PART_LABELS,
   buildAssignmentWhatsAppUrl,
   CATEGORY_LABELS,
+  REGULAR_PIONEER_KEYS,
   ROLE_LABELS,
   canonicalPublisherKey,
   formatRotationMeta,
@@ -68,6 +69,7 @@ interface ParticipantsAndMoreViewProps {
       category: ParticipantCategory;
       active: boolean;
       allowedParts: AllowedPartKey[];
+      isRegularPioneer?: boolean;
       linkedUserId?: string;
       phone?: string;
     }
@@ -134,6 +136,7 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
     category: ParticipantCategory;
     active: boolean;
     allowedParts: AllowedPartKey[];
+    isRegularPioneer: boolean;
     linkedUserId?: string;
     phone: string;
   } | null>(null);
@@ -190,18 +193,22 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
       category: 'estudante',
       active: true,
       allowedParts: ['ministerio'],
+      isRegularPioneer: false,
       phone: '',
     });
   };
 
   const openEditParticipant = (p: Participant) => {
     const cached = participantPhones[p.id] ?? '';
+    const isRegPioneer =
+      Boolean(p.isRegularPioneer) || REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(p.name));
     setEditingParticipant({
       id: p.id,
       name: p.name,
       category: p.category,
       active: p.active,
       allowedParts: [...p.allowedParts],
+      isRegularPioneer: isRegPioneer,
       linkedUserId: p.linkedUserId,
       phone: cached,
     });
@@ -650,6 +657,13 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                         </p>
                         <p className="text-sm text-slate-600 dark:text-slate-400">
                           {CATEGORY_LABELS[p.category]}
+                          {(Boolean(p.isRegularPioneer) ||
+                            REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(p.name))) && (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                              {' '}
+                              · Pioneiro Regular
+                            </span>
+                          )}
                           <span aria-hidden="true"> · </span>
                           <span className="font-mono-num">
                             {formatRotationMeta(p)}
@@ -885,6 +899,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {CATEGORY_LABELS[selectedParticipant.category]}
+                  {(Boolean(selectedParticipant.isRegularPioneer) ||
+                    REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(selectedParticipant.name))) &&
+                    ' · Pioneiro Regular'}
                 </p>
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                   Histórico de {selectedParticipant.name}
@@ -1045,6 +1062,28 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                     <option value="inativo">Inativo temporariamente</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 space-y-1">
+                <label className="flex items-center gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={editingParticipant.isRegularPioneer}
+                    onChange={(e) =>
+                      setEditingParticipant({
+                        ...editingParticipant,
+                        isRegularPioneer: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Pioneiro Regular
+                  </span>
+                </label>
+                <p className="text-xs text-slate-500 dark:text-slate-400 pl-7">
+                  Marque para acumular com Ancião, Servo Ministerial ou Publicador (exibe nos Cartões S-21 e filtros).
+                </p>
               </div>
 
               <div>
