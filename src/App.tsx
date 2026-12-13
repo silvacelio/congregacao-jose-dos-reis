@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -51,10 +52,12 @@ import {
   MeetingAttendance,
   Participant,
   ParticipantCategory,
+  PermanentDeleteCheckResult,
   RegistrationRequest,
   ServiceReport,
   SpeakerAssignment,
   ThemeMode,
+  TrashedParticipant,
   UserNote,
   UserNotification,
   UserProfile,
@@ -98,6 +101,8 @@ const BOOTSTRAPPED_ELDER_EMAILS = new Set([
   'afnapoleao@hotmail.com',
   'marcoscatharinalemos@gmail.com',
 ]);
+
+const ADMIN_EMAILS = new Set(['silvaevangcelio@gmail.com']);
 
 function getInitialUrlContext(): {
   tab: AppTab | null;
@@ -170,6 +175,7 @@ function AppContent() {
   const [weeks, setWeeks] = useState<WeekWorkbook[]>([]);
   const [schedules, setSchedules] = useState<WeekSchedule[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [trashedParticipants, setTrashedParticipants] = useState<TrashedParticipant[]>([]);
   const [historyItems, setHistoryItems] = useState<AssignmentHistoryItem[]>([]);
   const [notes, setNotes] = useState<UserNote[]>([]);
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
@@ -189,6 +195,7 @@ function AppContent() {
   const [triggerCreateBlank, setTriggerCreateBlank] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [participantsLoaded, setParticipantsLoaded] = useState(false);
+  const [trashLoaded, setTrashLoaded] = useState(false);
   const autoSyncedRef = useRef(false);
   const cleanedBibleReadingTitleRef = useRef(false);
   const migratedFieldGroupNamesRef = useRef(false);
@@ -229,6 +236,11 @@ function AppContent() {
     return elderDocExists || profile?.role === 'anciao';
   }, [firebaseUser, elderDocExists, profile]);
 
+  const isAdmin = useMemo(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return false;
+    return ADMIN_EMAILS.has((firebaseUser.email || '').toLowerCase());
+  }, [firebaseUser]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -267,6 +279,8 @@ function AppContent() {
         setWeeks([]);
         setSchedules([]);
         setParticipants([]);
+        setTrashedParticipants([]);
+        setTrashLoaded(false);
         setHistoryItems([]);
         setNotes([]);
         setNotifications([]);
@@ -582,7 +596,23 @@ function AppContent() {
     let unsubFieldGroups = () => {};
     let unsubGroupVisits = () => {};
     let unsubAttendance = () => {};
+    let unsubTrash = () => {};
     if (isElder) {
+      unsubTrash = onSnapshot(
+        query(collection(db, 'participantTrash'), limit(500)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<TrashedParticipant, 'id'>),
+            }))
+            .sort((a, b) => (b.deletedAtIso || '').localeCompare(a.deletedAtIso || ''));
+          setTrashedParticipants(list);
+          setTrashLoaded(true);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'participantTrash')
+      );
+
       unsubReqs = onSnapshot(
         query(
           collection(db, 'registrationRequests'),
@@ -652,6 +682,8 @@ function AppContent() {
         (error) => handleFirestoreError(error, OperationType.LIST, 'meetingAttendance')
       );
     } else {
+      setTrashedParticipants([]);
+      setTrashLoaded(true);
       setFieldGroups([]);
       setGroupVisits([]);
       setMeetingAttendance([]);
@@ -661,6 +693,7 @@ function AppContent() {
       unsubWeeks();
       unsubSchedules();
       unsubReports();
+      unsubTrash();
       unsubReqs();
       unsubVisits();
       unsubFieldGroups();
@@ -1396,16 +1429,315 @@ function AppContent() {
     }
   };
 
-  const handleDeleteParticipant = async (participantId: string) => {
+  const handleMoveParticipantToTrash = async (participantId: string, reason = '') => {
     if (!firebaseUser || !isElder || !participantId) return;
     try {
-      await deleteDoc(doc(db, 'participants', participantId, 'private', 'contact')).catch(
-        () => {}
+      let target = participants.find((p) => p.id === participantId);
+      if (!target) {
+        const snap = await getDoc(doc(db, 'participants', participantId));
+        if (!snap.exists()) {
+          showToast('Cadastro não encontrado.');
+          return;
+        }
+        target = { id: snap.id, ...(snap.data() as Omit<Participant, 'id'>) };
+      }
+
+      const canonKey = canonicalPublisherKey(target.name);
+      let phoneSnapshot = participantPhones[participantId] || '';
+      if (!Object.prototype.hasOwnProperty.call(participantPhones, participantId)) {
+        try {
+          const privSnap = await getDoc(doc(db, 'participants', participantId, 'private', 'info'));
+          if (privSnap.exists()) {
+            phoneSnapshot = String(privSnap.data()?.phone || '');
+          }
+        } catch {
+          // Ignore optional phone read error
+        }
+      }
+
+      const matchedGroup = fieldGroups.find((g) =>
+        (g.memberKeys || []).some((k) => canonicalPublisherKey(k) === canonKey)
       );
-      await deleteDoc(doc(db, 'participants', participantId));
-      showToast('Participante excluído do diretório.');
+
+      const deleterName = (
+        profile?.displayName ||
+        firebaseUser.displayName ||
+        firebaseUser.email ||
+        'Ancião'
+      )
+        .trim()
+        .slice(0, 120);
+
+      const trashPayload: Record<string, unknown> = {
+        originalParticipantId: target.id,
+        name: target.name.trim().slice(0, 120),
+        category: target.category,
+        active: Boolean(target.active),
+        allowedParts: Array.isArray(target.allowedParts)
+          ? target.allowedParts.slice(0, 12)
+          : [],
+        deleteReason: reason.trim().slice(0, 300),
+        deletedBy: firebaseUser.uid,
+        deletedByName: deleterName || 'Ancião',
+        deletedAtIso: new Date().toISOString(),
+        deletedAt: serverTimestamp(),
+      };
+
+      if (typeof target.isRegularPioneer === 'boolean') {
+        trashPayload.isRegularPioneer = target.isRegularPioneer;
+      }
+      if (typeof target.linkedUserId === 'string' && target.linkedUserId.trim()) {
+        trashPayload.linkedUserId = target.linkedUserId.trim().slice(0, 128);
+      }
+      if (typeof target.lastAssignedAt === 'string' && target.lastAssignedAt.trim()) {
+        trashPayload.lastAssignedAt = target.lastAssignedAt.trim().slice(0, 40);
+      }
+      if (typeof target.lastAssignedPart === 'string' && target.lastAssignedPart.trim()) {
+        trashPayload.lastAssignedPart = target.lastAssignedPart.trim().slice(0, 140);
+      }
+      if (matchedGroup && matchedGroup.groupNumber >= 1 && matchedGroup.groupNumber <= 5) {
+        trashPayload.previousGroupNumber = matchedGroup.groupNumber;
+        trashPayload.previousGroupName = resolveFieldGroupName(
+          matchedGroup.groupNumber,
+          matchedGroup.name
+        ).slice(0, 80);
+      }
+      if (phoneSnapshot.trim()) {
+        trashPayload.phoneSnapshot = phoneSnapshot.trim().slice(0, 40);
+      }
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'participantTrash', target.id), trashPayload);
+      batch.delete(doc(db, 'participants', target.id));
+
+      if (matchedGroup) {
+        batch.update(doc(db, 'fieldGroups', matchedGroup.groupId), {
+          memberKeys: (matchedGroup.memberKeys || [])
+            .filter((k) => canonicalPublisherKey(k) !== canonKey)
+            .slice(0, 60),
+          updatedBy: firebaseUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      showToast(`${target.name} foi movido(a) para a lixeira.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `participants/${participantId}`);
+      handleFirestoreError(err, OperationType.WRITE, `participantTrash/${participantId}`);
+    }
+  };
+
+  const handleRestoreParticipant = async (trashId: string) => {
+    if (!firebaseUser || !isElder || !trashId) return;
+    try {
+      let item = trashedParticipants.find((t) => t.id === trashId);
+      if (!item) {
+        const snap = await getDoc(doc(db, 'participantTrash', trashId));
+        if (!snap.exists()) {
+          showToast('Registro não encontrado na lixeira.');
+          return;
+        }
+        item = { id: snap.id, ...(snap.data() as Omit<TrashedParticipant, 'id'>) };
+      }
+
+      const targetId = item.originalParticipantId || item.id;
+      const restoredPayload: Record<string, unknown> = {
+        name: item.name.trim().slice(0, 120),
+        category: item.category,
+        active: item.active !== false,
+        allowedParts: Array.isArray(item.allowedParts) ? item.allowedParts.slice(0, 12) : [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof item.isRegularPioneer === 'boolean') {
+        restoredPayload.isRegularPioneer = item.isRegularPioneer;
+      }
+      if (typeof item.linkedUserId === 'string' && item.linkedUserId.trim()) {
+        restoredPayload.linkedUserId = item.linkedUserId.trim().slice(0, 128);
+      }
+      if (typeof item.lastAssignedAt === 'string' && item.lastAssignedAt.trim()) {
+        restoredPayload.lastAssignedAt = item.lastAssignedAt.trim().slice(0, 40);
+      }
+      if (typeof item.lastAssignedPart === 'string' && item.lastAssignedPart.trim()) {
+        restoredPayload.lastAssignedPart = item.lastAssignedPart.trim().slice(0, 140);
+      }
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'participants', targetId), restoredPayload);
+      batch.delete(doc(db, 'participantTrash', trashId));
+
+      const canonKey = canonicalPublisherKey(item.name);
+      if (
+        canonKey &&
+        typeof item.previousGroupNumber === 'number' &&
+        item.previousGroupNumber >= 1 &&
+        item.previousGroupNumber <= 5
+      ) {
+        const targetGroup = fieldGroups.find(
+          (g) => g.groupNumber === item.previousGroupNumber
+        );
+        if (targetGroup) {
+          const alreadyMember = (targetGroup.memberKeys || []).some(
+            (k) => canonicalPublisherKey(k) === canonKey
+          );
+          if (!alreadyMember && (targetGroup.memberKeys || []).length < 60) {
+            batch.update(doc(db, 'fieldGroups', targetGroup.groupId), {
+              memberKeys: [...(targetGroup.memberKeys || []), canonKey].slice(0, 60),
+              updatedBy: firebaseUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      if (typeof item.phoneSnapshot === 'string' && item.phoneSnapshot.trim()) {
+        batch.set(doc(db, 'participants', targetId, 'private', 'info'), {
+          phone: item.phoneSnapshot.trim().slice(0, 40),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      showToast(`${item.name} restaurado(a) para a lista ativa.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `participants/${trashId}`);
+    }
+  };
+
+  const handlePermanentDeleteTrashedParticipant = async (
+    item: TrashedParticipant
+  ): Promise<PermanentDeleteCheckResult> => {
+    if (!firebaseUser || !isAdmin) {
+      return {
+        blocked: true,
+        deleted: false,
+        reasons: [
+          {
+            label: 'Acesso Restrito',
+            detail: 'Apenas o Administrador pode excluir cadastros permanentemente.',
+          },
+        ],
+      };
+    }
+
+    try {
+      const targetId = item.originalParticipantId || item.id;
+      const targetKey = canonicalPublisherKey(item.name);
+      const reasons: Array<{ label: string; detail: string }> = [];
+
+      // 1. Check Service Reports (in-memory + live server query for exact name)
+      const matchedReportIds = new Set<string>();
+      const matchedMonths = new Set<string>();
+      for (const r of serviceReports) {
+        if (
+          (targetKey && canonicalPublisherKey(r.publisherName) === targetKey) ||
+          r.publisherName.trim().toLowerCase() === item.name.trim().toLowerCase()
+        ) {
+          matchedReportIds.add(r.id);
+          if (r.month) matchedMonths.add(r.month);
+        }
+      }
+      if (serviceReports.length >= 490) {
+        const extraSnap = await getDocs(
+          query(
+            collection(db, 'serviceReports'),
+            where('publisherName', '==', item.name.trim()),
+            limit(20)
+          )
+        );
+        extraSnap.docs.forEach((d) => {
+          matchedReportIds.add(d.id);
+          const m = d.data()?.month;
+          if (typeof m === 'string' && m) matchedMonths.add(m);
+        });
+      }
+      if (matchedReportIds.size > 0) {
+        const monthsPreview = Array.from(matchedMonths).sort().slice(-4).join(', ');
+        reasons.push({
+          label: 'Relatórios Mensais de Serviço',
+          detail: `${matchedReportIds.size} relatório(s) registrado(s)${
+            monthsPreview ? ` (meses: ${monthsPreview})` : ''
+          }.`,
+        });
+      }
+
+      // 2. Check Assignment History (by ID and name)
+      const matchedHistoryIds = new Set<string>();
+      for (const h of historyItems) {
+        if (
+          h.participantId === targetId ||
+          (targetKey && canonicalPublisherKey(h.participantName) === targetKey)
+        ) {
+          matchedHistoryIds.add(h.id);
+        }
+      }
+      if (matchedHistoryIds.size === 0) {
+        const histSnap = await getDocs(
+          query(
+            collection(db, 'assignmentHistory'),
+            where('participantId', '==', targetId),
+            limit(10)
+          )
+        );
+        histSnap.docs.forEach((d) => matchedHistoryIds.add(d.id));
+      }
+      if (matchedHistoryIds.size > 0) {
+        reasons.push({
+          label: 'Histórico de Designações',
+          detail: `${matchedHistoryIds.size} designação(ões) registrada(s) no histórico da apostila.`,
+        });
+      }
+
+      // 3. Check Weekly Schedules referencing this ID or name
+      const matchedWeeks: string[] = [];
+      for (const s of schedules) {
+        const hasIdRef =
+          s.chairmanId === targetId ||
+          s.openingPrayerId === targetId ||
+          s.closingPrayerId === targetId ||
+          s.cbsConductorId === targetId ||
+          s.cbsReaderId === targetId ||
+          s.treasuresAssignments?.some((a) => a.participantId === targetId) ||
+          s.ministryAssignments?.some(
+            (a) => a.studentId === targetId || a.assistantId === targetId
+          ) ||
+          s.christianLifeAssignments?.some((a) => a.participantId === targetId);
+        if (hasIdRef) {
+          matchedWeeks.push(s.weekLabel || s.weekId);
+        }
+      }
+      if (matchedWeeks.length > 0) {
+        reasons.push({
+          label: 'Escalas Semanais',
+          detail: `Vinculado em ${matchedWeeks.length} escala(s): ${matchedWeeks
+            .slice(0, 3)
+            .join(', ')}.`,
+        });
+      }
+
+      // 4. Check linked user account
+      if (item.linkedUserId) {
+        reasons.push({
+          label: 'Conta de Usuário Vinculada',
+          detail: `Cadastro associado a uma conta autenticada (UID: ${item.linkedUserId.slice(
+            0,
+            10
+          )}...).`,
+        });
+      }
+
+      if (reasons.length > 0) {
+        return { blocked: true, deleted: false, reasons };
+      }
+
+      await deleteDoc(doc(db, 'participants', targetId, 'private', 'info')).catch(() => {});
+      await deleteDoc(doc(db, 'participants', targetId, 'private', 'contact')).catch(() => {});
+      await deleteDoc(doc(db, 'participantTrash', item.id));
+      showToast(`${item.name} excluído(a) permanentemente.`);
+      return { blocked: false, deleted: true, reasons: [] };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `participantTrash/${item.id}`);
+      return { blocked: false, deleted: false, reasons: [] };
     }
   };
 
@@ -1752,8 +2084,28 @@ function AppContent() {
         opCount += 1;
       };
 
+      const trashedKeySet = new Set<string>(
+        trashedParticipants.map((t) => normalize(t.name)).filter(Boolean)
+      );
+      if (!trashLoaded) {
+        try {
+          const trashSnap = await getDocs(query(collection(db, 'participantTrash'), limit(500)));
+          trashSnap.docs.forEach((d) => {
+            const n = d.data()?.name;
+            if (typeof n === 'string' && n.trim()) {
+              trashedKeySet.add(normalize(n));
+            }
+          });
+        } catch {
+          // Proceed with loaded trashed set if query fails
+        }
+      }
+
       const keptIds = new Set<string>();
       for (const entry of officialEntries) {
+        if (trashedKeySet.has(normalize(entry.name))) {
+          continue;
+        }
         const existing = prioritizedParticipants.find(
           (p) => normalize(p.name) === normalize(entry.name)
         );
@@ -1839,7 +2191,7 @@ function AppContent() {
 
   // Auto-populate and keep official congregation roster synced for Elders
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isElder || !participantsLoaded) return;
+    if (!authReady || !firebaseUser || !isElder || !participantsLoaded || !trashLoaded) return;
     if (autoSyncedRef.current) return;
     const ROSTER_SYNC_KEY = 'jr_official_roster_v6';
     const normalize = (s: string) => s.trim().toLowerCase();
@@ -1863,7 +2215,7 @@ function AppContent() {
       }
       void handleSyncOfficialRoster(true);
     }
-  }, [authReady, firebaseUser, isElder, participantsLoaded, participants]);
+  }, [authReady, firebaseUser, isElder, participantsLoaded, trashLoaded, participants]);
 
   // Auto-upgrade legacy generic "Grupo 1..5" names to official congregation group names
   useEffect(() => {
@@ -2858,7 +3210,9 @@ function AppContent() {
         {activeTab === 'relatorios' && (
           <ServiceReportsTab
             isElder={isElder}
+            isAdmin={isAdmin}
             participants={participants}
+            trashedParticipants={trashedParticipants}
             participantPhones={participantPhones}
             onLoadParticipantPhone={loadParticipantPhone}
             reports={serviceReports}
@@ -2871,7 +3225,9 @@ function AppContent() {
             onUpdateReport={handleUpdateServiceReport}
             onDeleteReport={handleDeleteServiceReport}
             onSaveParticipant={handleSaveParticipant}
-            onDeleteParticipant={handleDeleteParticipant}
+            onDeleteParticipant={handleMoveParticipantToTrash}
+            onRestoreParticipant={handleRestoreParticipant}
+            onPermanentDeleteParticipant={handlePermanentDeleteTrashedParticipant}
             onRenameRosterPerson={handleRenameRosterPerson}
             onBulkUpdatePrivileges={handleBulkUpdatePrivileges}
             onConfirmReports={handleConfirmServiceReports}
@@ -2896,11 +3252,13 @@ function AppContent() {
           <ParticipantsAndMoreView
             profile={profile}
             isElder={isElder}
+            isAdmin={isAdmin}
             theme={theme}
             fontScale={fontScale}
             onToggleTheme={handleToggleTheme}
             onChangeFontScale={handleChangeFontScale}
             participants={participants}
+            trashedParticipants={trashedParticipants}
             participantPhones={participantPhones}
             onLoadParticipantPhone={loadParticipantPhone}
             historyItems={historyItems}
@@ -2909,7 +3267,9 @@ function AppContent() {
             registrationRequests={registrationRequests}
             onMarkNotificationRead={handleMarkNotificationRead}
             onSaveParticipant={handleSaveParticipant}
-            onDeleteParticipant={handleDeleteParticipant}
+            onDeleteParticipant={handleMoveParticipantToTrash}
+            onRestoreParticipant={handleRestoreParticipant}
+            onPermanentDeleteParticipant={handlePermanentDeleteTrashedParticipant}
             onDeduplicateParticipants={handleDeduplicateParticipants}
             onApproveRegistration={handleApproveRegistration}
             onSelectWeekAndOpenWorkbook={(idx) => {

@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
-  Download,
   Edit3,
   ExternalLink,
   FileSpreadsheet,
@@ -32,11 +31,17 @@ import {
   MeetingAttendance,
   Participant,
   ParticipantCategory,
+  PermanentDeleteCheckResult,
   ServiceReport,
+  TrashedParticipant,
 } from '../types';
 import { CartoesS21Panel } from './CartoesS21Panel';
 import { AssistenciaPanel } from './AssistenciaPanel';
 import { VisitasGruposPanel } from './VisitasGruposPanel';
+import {
+  MoveToTrashConfirmModal,
+  PublisherTrashModal,
+} from './PublisherTrashModal';
 import {
   DEFAULT_FIELD_GROUP_NAMES,
   OFFICIAL_ELDERS,
@@ -47,11 +52,18 @@ import {
   canonicalPublisherKey,
   resolveFieldGroupName,
 } from '../utils/workbookTemplates';
+import {
+  exportLaunchedReportsToExcel,
+  exportMonthlyReportsToExcel,
+  parseSpreadsheetReports,
+} from '../utils/excelReports';
 
 interface ServiceReportsTabProps {
   simpleMode?: boolean;
   isElder: boolean;
+  isAdmin?: boolean;
   participants: Participant[];
+  trashedParticipants?: TrashedParticipant[];
   participantPhones?: Record<string, string>;
   onLoadParticipantPhone?: (participantId: string) => Promise<string>;
   reports: ServiceReport[];
@@ -73,7 +85,11 @@ interface ServiceReportsTabProps {
     linkedUserId?: string;
     phone?: string;
   }) => Promise<void>;
-  onDeleteParticipant?: (participantId: string) => Promise<void>;
+  onDeleteParticipant?: (participantId: string, reason?: string) => Promise<void>;
+  onRestoreParticipant?: (trashId: string) => Promise<void>;
+  onPermanentDeleteParticipant?: (
+    item: TrashedParticipant
+  ) => Promise<PermanentDeleteCheckResult>;
   onRenameRosterPerson?: (payload: {
     participantId?: string;
     oldName: string;
@@ -166,79 +182,12 @@ function getSyncedAppBaseUrl(): string {
   return PUBLIC_APP_ORIGIN;
 }
 
-function parseCsvLine(line: string, delimiter: ',' | ';'): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === delimiter && !inQuotes) {
-      result.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  result.push(current.trim());
-  return result;
-}
-
 function normalizeHeaderName(text: string): string {
   return text
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
-}
-
-const PT_MONTH_LOOKUP: Record<string, string> = {
-  jan: '01', janeiro: '01',
-  fev: '02', fevereiro: '02',
-  mar: '03', marco: '03',
-  abr: '04', abril: '04',
-  mai: '05', maio: '05',
-  jun: '06', junho: '06',
-  jul: '07', julho: '07',
-  ago: '08', agosto: '08',
-  set: '09', setembro: '09',
-  out: '10', outubro: '10',
-  nov: '11', novembro: '11',
-  dez: '12', dezembro: '12',
-};
-
-function normalizeMonthValue(raw: string, fallbackMonth: string): string {
-  const clean = raw.trim();
-  if (/^[0-9]{4}-[0-9]{2}$/.test(clean)) return clean;
-  const brMatch = clean.match(/^([0-9]{1,2})\/([0-9]{4})$/);
-  if (brMatch) return `${brMatch[2]}-${brMatch[1].padStart(2, '0')}`;
-  const ptNorm = normalizeHeaderName(clean);
-  const ptMatch = ptNorm.match(/^([a-z]{3,10})\s*(?:de|\/|-)\s*([0-9]{2,4})$/);
-  if (ptMatch && PT_MONTH_LOOKUP[ptMatch[1]]) {
-    const yr = ptMatch[2].length === 2 ? `20${ptMatch[2]}` : ptMatch[2];
-    return `${yr}-${PT_MONTH_LOOKUP[ptMatch[1]]}`;
-  }
-  return fallbackMonth;
-}
-
-function parsePtBool(raw: string, defaultVal = true): boolean {
-  const norm = normalizeHeaderName(raw);
-  if (!norm || norm === '-' || norm === '—') return defaultVal;
-  if (['sim', 's', 'yes', 'y', 'true', '1', 'x'].includes(norm)) return true;
-  if (['nao', 'n', 'no', 'false', '0'].includes(norm)) return false;
-  return defaultVal;
-}
-
-function parseSafeNumber(raw: string): number {
-  const clean = raw.replace(',', '.').replace(/[^0-9.]/g, '');
-  const n = Number(clean);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
 type RosterPrivilege = 'Ancião' | 'Servo Ministerial' | 'Pioneiro Regular' | 'Publicador';
@@ -275,7 +224,9 @@ interface EditableGroupDraft {
 export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   simpleMode = false,
   isElder,
+  isAdmin = false,
   participants,
+  trashedParticipants = [],
   participantPhones = {},
   onLoadParticipantPhone,
   reports,
@@ -289,6 +240,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   onDeleteReport,
   onSaveParticipant,
   onDeleteParticipant,
+  onRestoreParticipant,
+  onPermanentDeleteParticipant,
   onRenameRosterPerson,
   onBulkUpdatePrivileges,
   onConfirmReports,
@@ -346,6 +299,14 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [confirmingReports, setConfirmingReports] = useState(false);
   const [importingCsvMsg, setImportingCsvMsg] = useState<string | null>(null);
   const [confirmRosterDeleteKey, setConfirmRosterDeleteKey] = useState<string | null>(null);
+  const [showTrashModal, setShowTrashModal] = useState(false);
+  const [trashPublisherTarget, setTrashPublisherTarget] = useState<{
+    participantId: string;
+    name: string;
+    privilegeText?: string;
+    groupName?: string;
+  } | null>(null);
+  const [movingToTrash, setMovingToTrash] = useState(false);
 
   // Add & save new publisher directly in Lista / Form
   const [addingPerson, setAddingPerson] = useState<{
@@ -403,6 +364,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     const elderSet = new Set(OFFICIAL_ELDERS.map((n) => canonicalPublisherKey(n)));
     const servantSet = new Set(OFFICIAL_MINISTERIAL_SERVANTS.map((n) => canonicalPublisherKey(n)));
 
+    const trashedKeySet = new Set(
+      trashedParticipants.map((t) => canonicalPublisherKey(t.name)).filter(Boolean)
+    );
+
     if (activeFromDb.length >= 13) {
       for (const p of activeFromDb) {
         const key = canonicalPublisherKey(p.name);
@@ -433,6 +398,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     } else {
       for (const name of OFFICIAL_ELDERS) {
         const key = canonicalPublisherKey(name);
+        if (trashedKeySet.has(key)) continue;
         const isRegularPioneer = REGULAR_PIONEER_KEYS.has(key);
         byKey.set(key, {
           key,
@@ -444,7 +410,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       }
       for (const name of OFFICIAL_MINISTERIAL_SERVANTS) {
         const key = canonicalPublisherKey(name);
-        if (!byKey.has(key)) {
+        if (!byKey.has(key) && !trashedKeySet.has(key)) {
           byKey.set(key, {
             key,
             name,
@@ -456,7 +422,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       }
       for (const name of OFFICIAL_PUBLISHERS) {
         const key = canonicalPublisherKey(name);
-        if (!byKey.has(key)) {
+        if (!byKey.has(key) && !trashedKeySet.has(key)) {
           const isRegularPioneer = REGULAR_PIONEER_KEYS.has(key);
           byKey.set(key, {
             key,
@@ -472,7 +438,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     return Array.from(byKey.values()).sort((a, b) =>
       a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' })
     );
-  }, [participants]);
+  }, [participants, trashedParticipants]);
 
   // Normalized 5 groups (always 1..5, merging Firestore saved data)
   const resolvedGroups = useMemo<EditableGroupDraft[]>(() => {
@@ -1137,106 +1103,114 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     setImportingCsvMsg(null);
     try {
       const buffer = await file.arrayBuffer();
-      let rawText = new TextDecoder('utf-8').decode(buffer);
-      if (rawText.includes('\uFFFD')) {
-        rawText = new TextDecoder('windows-1252').decode(buffer);
-      }
-      const text = rawText.replace(/^\uFEFF/, '');
-      const lines = text
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0);
-      if (lines.length < 2) {
-        setImportingCsvMsg('Arquivo CSV vazio ou sem linhas de dados.');
+      const parsed = await parseSpreadsheetReports({
+        buffer,
+        fileName: file.name,
+        fallbackMonth: trackingMonth,
+      });
+
+      if (parsed.error) {
+        setImportingCsvMsg(parsed.error);
         return;
       }
 
-      const firstLine = lines[0];
-      const delimiter: ',' | ';' =
-        (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0) ? ';' : ',';
-      const headers = parseCsvLine(firstLine, delimiter).map(normalizeHeaderName);
-
-      const idxName = headers.findIndex((h) =>
-        ['nome', 'publicador', 'publisher', 'irmao', 'name'].some((k) => h.includes(k))
-      );
-      const idxMonth = headers.findIndex((h) => ['mes', 'month', 'periodo'].some((k) => h.includes(k)));
-      const idxStatus = headers.findIndex((h) => h.includes('status'));
-      const idxParticipated = headers.findIndex((h) =>
-        ['participou', 'ministerio', 'pregou', 'ativo'].some((k) => h.includes(k))
-      );
-      const idxHours = headers.findIndex((h) => ['hora', 'hour'].some((k) => h.includes(k)));
-      const idxStudies = headers.findIndex((h) => ['estudo', 'stud'].some((k) => h.includes(k)));
-      const idxAux = headers.findIndex((h) => ['aux', 'pioneiro aux'].some((k) => h.includes(k)));
-      const idxObs = headers.findIndex((h) => ['obs', 'nota', 'coment'].some((k) => h.includes(k)));
-
-      if (idxName < 0) {
+      if (parsed.rows.length === 0) {
         setImportingCsvMsg(
-          'Não encontrei a coluna "Nome" ou "Publicador" no CSV. Exporte novamente e tente outra vez.'
+          parsed.skippedPending > 0
+            ? `Nenhuma alteração ou novo relatório encontrado (${parsed.skippedPending} linha(s) pendente(s) sem dados).`
+            : 'A planilha não possui linhas de relatório preenchidas para importar.'
         );
         return;
       }
 
-      const existingKeys = new Set(
-        reports.map((r) => `${r.month}::${canonicalPublisherKey(r.publisherName)}`)
+      const rosterNameByKey = new Map<string, string>(
+        canonicalRoster.map((r) => [r.key, r.name])
       );
-
-      let importedCount = 0;
-      let skippedCount = 0;
-
-      for (let i = 1; i < lines.length; i += 1) {
-        const cols = parseCsvLine(lines[i], delimiter);
-        const name = (cols[idxName] || '').replace(/^"|"$/g, '').trim();
-        if (name.length < 2) continue;
-
-        if (idxStatus >= 0) {
-          const stNorm = normalizeHeaderName(cols[idxStatus] || '');
-          if (stNorm === 'nao' || stNorm === 'pendente') {
-            skippedCount += 1;
-            continue;
-          }
+      const existingByKey = new Map<string, ServiceReport>();
+      for (const r of reports) {
+        const k = `${r.month}::${canonicalPublisherKey(r.publisherName)}`;
+        if (!existingByKey.has(k)) {
+          existingByKey.set(k, r);
         }
-
-        const month =
-          idxMonth >= 0 ? normalizeMonthValue(cols[idxMonth] || '', trackingMonth) : trackingMonth;
-        const pubKey = `${month}::${canonicalPublisherKey(name)}`;
-        if (existingKeys.has(pubKey)) {
-          skippedCount += 1;
-          continue;
-        }
-        existingKeys.add(pubKey);
-
-        const participatedVal =
-          idxParticipated >= 0 ? parsePtBool(cols[idxParticipated] || '', true) : true;
-        const hoursVal = idxHours >= 0 ? parseSafeNumber(cols[idxHours] || '') : 0;
-        const studiesVal = idxStudies >= 0 ? parseSafeNumber(cols[idxStudies] || '') : 0;
-        const auxVal = idxAux >= 0 ? parsePtBool(cols[idxAux] || '', false) : false;
-        const obsVal =
-          idxObs >= 0 ? (cols[idxObs] || '').replace(/^"|"$/g, '').trim().slice(0, 1000) : '';
-
-        await onSaveReport({
-          publisherName: name.slice(0, 120),
-          month,
-          participated: participatedVal,
-          hours: Math.min(500, hoursVal),
-          bibleStudies: Math.min(200, studiesVal),
-          isAuxiliaryPioneer: auxVal,
-          observations: obsVal,
-          status: 'unico',
-        });
-        importedCount += 1;
       }
 
+      let importedCount = 0;
+      let updatedCount = 0;
+      let unchangedCount = 0;
+
+      for (const row of parsed.rows) {
+        const canonPub = canonicalPublisherKey(row.publisherName);
+        if (!canonPub) continue;
+        const resolvedDisplayName = rosterNameByKey.get(canonPub) ?? row.publisherName;
+        const pubMonthKey = `${row.month}::${canonPub}`;
+        const existing = existingByKey.get(pubMonthKey);
+
+        if (!existing) {
+          await onSaveReport({
+            publisherName: resolvedDisplayName.slice(0, 120),
+            month: row.month,
+            participated: row.participated,
+            hours: row.hours,
+            bibleStudies: row.bibleStudies,
+            isAuxiliaryPioneer: row.isAuxiliaryPioneer,
+            observations: row.observations,
+            status: 'unico',
+          });
+          existingByKey.set(pubMonthKey, {
+            id: `imported-${pubMonthKey}`,
+            uid: '',
+            publisherName: resolvedDisplayName,
+            month: row.month,
+            participated: row.participated,
+            hours: row.hours,
+            bibleStudies: row.bibleStudies,
+            isAuxiliaryPioneer: row.isAuxiliaryPioneer,
+            observations: row.observations,
+            status: 'unico',
+          });
+          importedCount += 1;
+        } else if (onUpdateReport && !existing.id.startsWith('imported-')) {
+          const changed =
+            Boolean(existing.participated) !== row.participated ||
+            (Number(existing.hours) || 0) !== row.hours ||
+            (Number(existing.bibleStudies) || 0) !== row.bibleStudies ||
+            Boolean(existing.isAuxiliaryPioneer) !== row.isAuxiliaryPioneer ||
+            (existing.observations || '').trim() !== row.observations.trim();
+
+          if (changed) {
+            await onUpdateReport(existing.id, {
+              participated: row.participated,
+              hours: row.hours,
+              bibleStudies: row.bibleStudies,
+              isAuxiliaryPioneer: row.isAuxiliaryPioneer,
+              observations: row.observations,
+            });
+            updatedCount += 1;
+          } else {
+            unchangedCount += 1;
+          }
+        } else {
+          unchangedCount += 1;
+        }
+      }
+
+      const parts: string[] = [];
+      if (importedCount > 0) parts.push(`${importedCount} novo(s)`);
+      if (updatedCount > 0) parts.push(`${updatedCount} atualizado(s)`);
+      if (unchangedCount > 0) parts.push(`${unchangedCount} sem alteração`);
+      if (parsed.skippedPending > 0) parts.push(`${parsed.skippedPending} pendente(s)`);
+
       setImportingCsvMsg(
-        importedCount > 0
-          ? `${importedCount} relatório(s) importado(s) com sucesso${
-              skippedCount > 0 ? ` (${skippedCount} já existente(s)/pendente(s) ignorado(s))` : ''
-            }.`
-          : `Nenhum relatório novo para importar (${skippedCount} já registrado(s) ou pendente(s)).`
+        importedCount > 0 || updatedCount > 0
+          ? `Planilha sincronizada com sucesso: ${parts.join(' · ')}.`
+          : `Nenhuma novidade para gravar (${parts.join(' · ')}).`
       );
-      setTimeout(() => setImportingCsvMsg(null), 6000);
+      setTimeout(() => setImportingCsvMsg(null), 7000);
     } catch (err) {
-      console.error('Erro ao importar CSV:', err);
-      setImportingCsvMsg('Não foi possível ler este arquivo CSV. Verifique o formato.');
+      console.error('Erro ao importar planilha Excel/CSV:', err);
+      setImportingCsvMsg(
+        'Não foi possível ler esta planilha. Use um arquivo Excel (.xlsx, .xls) ou CSV válido.'
+      );
     }
   };
 
@@ -1382,79 +1356,76 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   }, [canonicalRoster, editingReport]);
 
   const exportCsv = () => {
-    const downloadCsv = (filename: string, content: string) => {
-      // BOM (\uFEFF) ensures Excel opens accents (ã, ç, é) correctly without garbled text
-      const blob = new Blob(['\uFEFF' + content], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', filename);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    };
-
     if (isElder && effectiveReviewTab === 'acompanhamento') {
-      const headers = [
-        '#',
-        'Grupo',
-        'Nome',
-        'Privilégio',
-        'Mês',
-        'Status',
-        'Participou',
-        'Horas',
-        'Estudos',
-        'Pioneiro Auxiliar',
-        'Observações',
-      ];
-      const rows = filteredRosterRows.map((row) => [
-        row.index,
-        row.groupNumber
-          ? `"${resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name || resolveFieldGroupName(row.groupNumber)}"`
-          : '"Sem grupo"',
-        `"${row.name}"`,
-        `"${row.isElder && row.isRegularPioneer ? 'Ancião · Pioneiro Regular' : row.privilege === 'Servo Ministerial' && row.isRegularPioneer ? 'Servo Ministerial · Pioneiro Regular' : row.privilege}"`,
-        `"${trackingMonth}"`,
-        `"${row.received ? (row.hasDuplicate ? 'SIM (Duplicado)' : 'SIM') : 'NÃO'}"`,
-        `"${row.latestReport ? (row.latestReport.participated ? 'Sim' : 'Não') : '—'}"`,
-        row.latestReport && row.latestReport.hours > 0 ? row.latestReport.hours : 0,
-        row.latestReport && row.latestReport.bibleStudies > 0
-          ? row.latestReport.bibleStudies
-          : 0,
-        `"${row.latestReport?.isAuxiliaryPioneer ? 'Sim' : 'Não'}"`,
-        `"${(row.latestReport?.observations || '').replace(/"/g, '""')}"`,
-      ]);
-      const csvContent = [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\r\n');
-      downloadCsv(`acompanhamento_relatorios_${trackingMonth}.csv`, csvContent);
+      const groupTotals = resolvedGroups.map((g) => {
+        const membersInGroup = rosterRows.filter((r) => r.groupNumber === g.groupNumber);
+        const receivedMembers = membersInGroup.filter((r) => r.received);
+        return {
+          groupNumber: g.groupNumber,
+          name: g.name,
+          overseerName: g.overseerName,
+          total: membersInGroup.length,
+          receivedCount: receivedMembers.length,
+          pendingCount: Math.max(0, membersInGroup.length - receivedMembers.length),
+          hours: receivedMembers.reduce(
+            (acc, r) => acc + (Number(r.latestReport?.hours) || 0),
+            0
+          ),
+          studies: receivedMembers.reduce(
+            (acc, r) => acc + (Number(r.latestReport?.bibleStudies) || 0),
+            0
+          ),
+        };
+      });
+
+      exportMonthlyReportsToExcel({
+        monthCode: trackingMonth,
+        monthLabel: trackingMonthLabel,
+        rows: filteredRosterRows.map((row) => ({
+          index: row.index,
+          groupName: row.groupNumber
+            ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name ||
+              resolveFieldGroupName(row.groupNumber)
+            : 'Sem grupo',
+          name: row.name,
+          privilegeLabel:
+            row.isElder && row.isRegularPioneer
+              ? 'Ancião · Pioneiro Regular'
+              : row.privilege === 'Servo Ministerial' && row.isRegularPioneer
+              ? 'Servo Ministerial · Pioneiro Regular'
+              : row.privilege,
+          isRegularPioneer: row.isRegularPioneer,
+          received: row.received,
+          hasDuplicate: row.hasDuplicate,
+          secretaryReceived: Boolean(row.latestReport?.secretaryReceived),
+          participated: row.latestReport ? row.latestReport.participated : null,
+          hours: row.latestReport && row.latestReport.hours > 0 ? row.latestReport.hours : 0,
+          bibleStudies:
+            row.latestReport && row.latestReport.bibleStudies > 0
+              ? row.latestReport.bibleStudies
+              : 0,
+          isAuxiliaryPioneer: Boolean(row.latestReport?.isAuxiliaryPioneer),
+          observations: row.latestReport?.observations || '',
+        })),
+        groupSummaries: groupTotals,
+      });
       return;
     }
 
-    const headers = [
-      'Mês',
-      'Nome',
-      'Participou',
-      'Horas',
-      'Estudos',
-      'Pioneiro Auxiliar',
-      'Observações',
-      'Status',
-      'Recebido pelo Secretário',
-    ];
-    const rows = filteredReports.map((r) => [
-      `"${r.month}"`,
-      `"${r.publisherName}"`,
-      `"${r.participated ? 'Sim' : 'Não'}"`,
-      r.hours,
-      r.bibleStudies,
-      `"${r.isAuxiliaryPioneer ? 'Sim' : 'Não'}"`,
-      `"${(r.observations || '').replace(/"/g, '""')}"`,
-      `"${isReportDuplicate(r) ? 'Duplicado' : 'Único'}"`,
-      `"${r.secretaryReceived ? `Sim (${r.receivedByName || 'Secretário'})` : 'Aguardando'}"`,
-    ]);
-    const csvContent = [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\r\n');
-    downloadCsv(`relatorios_ministerio_${selectedMonth}.csv`, csvContent);
+    exportLaunchedReportsToExcel({
+      filename: `relatorios_ministerio_${selectedMonth}.xlsx`,
+      rows: filteredReports.map((r) => ({
+        month: r.month,
+        publisherName: r.publisherName,
+        participated: r.participated,
+        hours: r.hours,
+        bibleStudies: r.bibleStudies,
+        isAuxiliaryPioneer: r.isAuxiliaryPioneer,
+        observations: r.observations || '',
+        statusLabel: isReportDuplicate(r) ? 'Duplicado' : 'Único',
+        secretaryReceived: Boolean(r.secretaryReceived),
+      })),
+    });
   };
 
   // Filtered roster for Group Editor Modal
@@ -2525,22 +2496,37 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 </button>
               )}
 
+              {isElder && onRestoreParticipant && (
+                <button
+                  type="button"
+                  onClick={() => setShowTrashModal(true)}
+                  title="Abrir Lixeira de Publicadores"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-900/40 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Lixeira{trashedParticipants.length > 0 ? ` (${trashedParticipants.length})` : ''}
+                  </span>
+                </button>
+              )}
+
               {isElder && (
                 <>
                   <input
                     ref={csvInputRef}
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                     onChange={(e) => void handleImportCsvFile(e)}
                     className="hidden"
                   />
                   <button
                     type="button"
                     onClick={() => csvInputRef.current?.click()}
+                    title="Importar ou atualizar relatórios a partir de uma planilha Excel (.xlsx, .xls) ou CSV"
                     className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0e6ba8]/10 hover:bg-[#0e6ba8]/20 dark:bg-[#3898d4]/15 dark:hover:bg-[#3898d4]/25 text-xs font-semibold text-[#0e6ba8] dark:text-[#58b4ec] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" />
-                    <span>Importar CSV</span>
+                    <span>Importar Excel / CSV</span>
                   </button>
                 </>
               )}
@@ -2587,11 +2573,11 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               <button
                 type="button"
                 onClick={exportCsv}
-                title="Baixar planilha compatível com Microsoft Excel (CSV)"
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Baixar planilha real do Microsoft Excel (.xlsx) com abas de Relatórios, Resumo S-1 e Grupos"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Exportar para Excel</span>
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span>Baixar Excel (.xlsx)</span>
               </button>
             </div>
           </div>
@@ -3012,23 +2998,20 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                               </button>
                             )}
 
-                            {(row.received && row.latestReport) ||
-                            (!row.received && row.participantId && onDeleteParticipant) ? (
+                            {row.received && row.latestReport ? (
                               confirmRosterDeleteKey === row.key ? (
                                 <div className="inline-flex items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={async () => {
-                                      if (row.received && row.latestReport) {
+                                      if (row.latestReport) {
                                         await onDeleteReport(row.latestReport.id);
-                                      } else if (row.participantId && onDeleteParticipant) {
-                                        await onDeleteParticipant(row.participantId);
                                       }
                                       setConfirmRosterDeleteKey(null);
                                     }}
                                     className="min-h-[34px] px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
                                   >
-                                    {row.received ? 'Excluir rel.' : 'Excluir'}
+                                    Excluir rel.
                                   </button>
                                   <button
                                     type="button"
@@ -3042,22 +3025,39 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmRosterDeleteKey(row.key)}
-                                  title={
-                                    row.received
-                                      ? `Excluir relatório de ${row.name}`
-                                      : `Excluir ${row.name} da lista`
-                                  }
-                                  aria-label={
-                                    row.received
-                                      ? `Excluir relatório de ${row.name}`
-                                      : `Excluir ${row.name} da lista`
-                                  }
+                                  title={`Excluir relatório de ${row.name}`}
+                                  aria-label={`Excluir relatório de ${row.name}`}
                                   className="min-h-[34px] px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5 shrink-0" />
                                   <span>Excluir</span>
                                 </button>
                               )
+                            ) : row.participantId && onDeleteParticipant ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const grp = row.groupNumber
+                                    ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name
+                                    : undefined;
+                                  const privParts = [row.privilege];
+                                  if (row.isRegularPioneer && row.privilege !== 'Pioneiro Regular') {
+                                    privParts.push('Pioneiro Regular');
+                                  }
+                                  setTrashPublisherTarget({
+                                    participantId: row.participantId!,
+                                    name: row.name,
+                                    privilegeText: privParts.join(' · '),
+                                    groupName: grp,
+                                  });
+                                }}
+                                title={`Mover ${row.name} para a lixeira`}
+                                aria-label={`Mover ${row.name} para a lixeira`}
+                                className="min-h-[34px] px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Excluir</span>
+                              </button>
                             ) : null}
                           </div>
                         </td>
@@ -3510,21 +3510,57 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingRosterPerson(null)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={savingRosterRename || editingRosterPerson.newName.trim().length < 2}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-              >
-                {savingRosterRename ? 'Salvando...' : 'Salvar Alteração'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              {editingRosterPerson.participantId && onDeleteParticipant ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const person = editingRosterPerson;
+                    const groupNum = publisherGroupMap.get(canonicalPublisherKey(person.oldName));
+                    const grp = groupNum
+                      ? resolvedGroups.find((g) => g.groupNumber === groupNum)?.name
+                      : undefined;
+                    const baseLabel =
+                      person.newCategory === 'anciao'
+                        ? 'Ancião'
+                        : person.newCategory === 'servo_ministerial'
+                        ? 'Servo Ministerial'
+                        : 'Publicador';
+                    setEditingRosterPerson(null);
+                    setTrashPublisherTarget({
+                      participantId: person.participantId!,
+                      name: person.oldName,
+                      privilegeText: person.isRegularPioneer
+                        ? `${baseLabel} · Pioneiro Regular`
+                        : baseLabel,
+                      groupName: grp,
+                    });
+                  }}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Mover para Lixeira</span>
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingRosterPerson(null)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingRosterRename || editingRosterPerson.newName.trim().length < 2}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {savingRosterRename ? 'Salvando...' : 'Salvar Alteração'}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -4150,6 +4186,40 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         </div>
       )}
         </>
+      )}
+
+      {isElder && onRestoreParticipant && onPermanentDeleteParticipant && (
+        <PublisherTrashModal
+          isOpen={showTrashModal}
+          onClose={() => setShowTrashModal(false)}
+          trashedParticipants={trashedParticipants}
+          isAdmin={isAdmin}
+          onRestoreParticipant={onRestoreParticipant}
+          onPermanentDeleteParticipant={onPermanentDeleteParticipant}
+        />
+      )}
+
+      {isElder && onDeleteParticipant && (
+        <MoveToTrashConfirmModal
+          isOpen={Boolean(trashPublisherTarget)}
+          publisherName={trashPublisherTarget?.name ?? ''}
+          privilegeText={trashPublisherTarget?.privilegeText}
+          groupName={trashPublisherTarget?.groupName}
+          submitting={movingToTrash}
+          onCancel={() => {
+            if (!movingToTrash) setTrashPublisherTarget(null);
+          }}
+          onConfirm={async (reason) => {
+            if (!trashPublisherTarget) return;
+            setMovingToTrash(true);
+            try {
+              await onDeleteParticipant(trashPublisherTarget.participantId, reason);
+              setTrashPublisherTarget(null);
+            } finally {
+              setMovingToTrash(false);
+            }
+          }}
+        />
       )}
     </div>
   );

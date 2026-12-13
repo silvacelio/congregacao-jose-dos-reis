@@ -25,8 +25,10 @@ import {
   FontScale,
   Participant,
   ParticipantCategory,
+  PermanentDeleteCheckResult,
   RegistrationRequest,
   ThemeMode,
+  TrashedParticipant,
   UserNotification,
   UserProfile,
   WeekWorkbook,
@@ -36,6 +38,10 @@ import {
   CircuitVisitSavePayload,
 } from './CircuitVisitReportTab';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  MoveToTrashConfirmModal,
+  PublisherTrashPanel,
+} from './PublisherTrashModal';
 import {
   ALLOWED_PART_LABELS,
   buildAssignmentWhatsAppUrl,
@@ -50,11 +56,13 @@ import {
 interface ParticipantsAndMoreViewProps {
   profile: UserProfile | null;
   isElder: boolean;
+  isAdmin?: boolean;
   theme: ThemeMode;
   fontScale: FontScale;
   onToggleTheme: () => void;
   onChangeFontScale: (scale: FontScale) => void;
   participants: Participant[];
+  trashedParticipants?: TrashedParticipant[];
   participantPhones: Record<string, string>;
   onLoadParticipantPhone: (participantId: string) => Promise<string>;
   historyItems: AssignmentHistoryItem[];
@@ -74,7 +82,11 @@ interface ParticipantsAndMoreViewProps {
       phone?: string;
     }
   ) => Promise<void>;
-  onDeleteParticipant: (participantId: string) => Promise<void>;
+  onDeleteParticipant: (participantId: string, reason?: string) => Promise<void>;
+  onRestoreParticipant?: (trashId: string) => Promise<void>;
+  onPermanentDeleteParticipant?: (
+    item: TrashedParticipant
+  ) => Promise<PermanentDeleteCheckResult>;
   onDeduplicateParticipants?: () => Promise<void>;
   onApproveRegistration: (
     req: RegistrationRequest,
@@ -94,6 +106,7 @@ interface ParticipantsAndMoreViewProps {
 type SubSection =
   | 'menu'
   | 'participantes'
+  | 'lixeira'
   | 'notificacoes'
   | 'historico'
   | 'visita_superintendente';
@@ -101,11 +114,13 @@ type SubSection =
 export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = ({
   profile,
   isElder,
+  isAdmin = false,
   theme,
   fontScale,
   onToggleTheme,
   onChangeFontScale,
   participants,
+  trashedParticipants = [],
   participantPhones,
   onLoadParticipantPhone,
   historyItems,
@@ -115,6 +130,8 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   onMarkNotificationRead,
   onSaveParticipant,
   onDeleteParticipant,
+  onRestoreParticipant,
+  onPermanentDeleteParticipant,
   onDeduplicateParticipants,
   onApproveRegistration,
   onSelectWeekAndOpenWorkbook,
@@ -144,8 +161,8 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   const [savingParticipant, setSavingParticipant] = useState(false);
   const [syncingRoster, setSyncingRoster] = useState(false);
   const [deduplicating, setDeduplicating] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [trashTarget, setTrashTarget] = useState<Participant | null>(null);
+  const [movingToTrash, setMovingToTrash] = useState(false);
 
   const [approvingReq, setApprovingReq] = useState<RegistrationRequest | null>(null);
   const [linkParticipantId, setLinkParticipantId] = useState('');
@@ -257,13 +274,15 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
     <div className="space-y-6">
       {/* Sub-navigation bar when inside a subsection */}
       {subSection !== 'menu' && (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setSubSection('menu')}
+            onClick={() =>
+              setSubSection(subSection === 'lixeira' ? 'participantes' : 'menu')
+            }
             className="min-h-[44px] px-4 py-2 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
           >
-            ← Voltar ao Menu
+            {subSection === 'lixeira' ? '← Voltar ao Diretório' : '← Voltar ao Menu'}
           </button>
         </div>
       )}
@@ -571,6 +590,17 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                   </button>
                   <button
                     type="button"
+                    onClick={() => setSubSection('lixeira')}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-sm font-semibold flex items-center gap-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      🗑️ Lixeira
+                      {trashedParticipants.length > 0 ? ` (${trashedParticipants.length})` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={openNewParticipant}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b588c] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
                   >
@@ -635,8 +665,6 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
               ) : (
                 filteredParticipants.map((p) => {
                   const isDup = (duplicateKeyCounts.get(canonicalPublisherKey(p.name)) || 0) > 1;
-                  const isConfirming = confirmDeleteId === p.id;
-                  const isDeleting = deletingId === p.id;
                   return (
                     <div
                       key={p.id}
@@ -693,42 +721,14 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                               Editar
                             </button>
 
-                            {isConfirming ? (
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={isDeleting}
-                                  onClick={async () => {
-                                    setDeletingId(p.id);
-                                    try {
-                                      await onDeleteParticipant(p.id);
-                                      setConfirmDeleteId(null);
-                                    } finally {
-                                      setDeletingId(null);
-                                    }
-                                  }}
-                                  className="min-h-[40px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60"
-                                >
-                                  {isDeleting ? 'Excluindo...' : 'Confirmar'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="min-h-[40px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium cursor-pointer"
-                                >
-                                  Cancelar
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(p.id)}
-                                className="min-h-[40px] px-3 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>Deletar</span>
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => setTrashTarget(p)}
+                              className="min-h-[40px] px-3 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>Excluir</span>
+                            </button>
                           </>
                         )}
                       </div>
@@ -739,6 +739,27 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
             </div>
           </section>
         </div>
+      )}
+
+      {/* SUBSECTION: LIXEIRA DE PUBLICADORES */}
+      {subSection === 'lixeira' && isElder && (
+        <section className="rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6">
+          <PublisherTrashPanel
+            trashedParticipants={trashedParticipants}
+            isAdmin={isAdmin}
+            onRestoreParticipant={async (trashId) => {
+              if (onRestoreParticipant) {
+                await onRestoreParticipant(trashId);
+              }
+            }}
+            onPermanentDeleteParticipant={async (item) => {
+              if (onPermanentDeleteParticipant) {
+                return onPermanentDeleteParticipant(item);
+              }
+              return { blocked: true, deleted: false, reasons: [] };
+            }}
+          />
+        </section>
       )}
 
       {/* SUBSECTION: NOTIFICAÇÕES */}
@@ -1139,21 +1160,16 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                   <button
                     type="button"
                     disabled={savingParticipant}
-                    onClick={async () => {
-                      const idToDelete = editingParticipant.id;
-                      if (!idToDelete) return;
-                      setSavingParticipant(true);
-                      try {
-                        await onDeleteParticipant(idToDelete);
-                        setEditingParticipant(null);
-                      } finally {
-                        setSavingParticipant(false);
-                      }
+                    onClick={() => {
+                      const found = participants.find((p) => p.id === editingParticipant.id);
+                      if (!found) return;
+                      setEditingParticipant(null);
+                      setTrashTarget(found);
                     }}
                     className="sm:w-auto min-h-[48px] px-4 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 font-semibold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <Trash2 className="w-4 h-4 shrink-0" />
-                    <span>Deletar</span>
+                    <span>Excluir</span>
                   </button>
                 )}
                 <button
@@ -1239,6 +1255,34 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
           </div>
         </div>
       )}
+
+      <MoveToTrashConfirmModal
+        isOpen={Boolean(trashTarget)}
+        publisherName={trashTarget?.name || ''}
+        privilegeText={
+          trashTarget
+            ? `${CATEGORY_LABELS[trashTarget.category]}${
+                (typeof trashTarget.isRegularPioneer === 'boolean'
+                  ? trashTarget.isRegularPioneer
+                  : REGULAR_PIONEER_KEYS.has(canonicalPublisherKey(trashTarget.name)))
+                  ? ' · Pioneiro Regular'
+                  : ''
+              }`
+            : ''
+        }
+        submitting={movingToTrash}
+        onCancel={() => setTrashTarget(null)}
+        onConfirm={async (reason) => {
+          if (!trashTarget) return;
+          setMovingToTrash(true);
+          try {
+            await onDeleteParticipant(trashTarget.id, reason);
+            setTrashTarget(null);
+          } finally {
+            setMovingToTrash(false);
+          }
+        }}
+      />
     </div>
   );
 };

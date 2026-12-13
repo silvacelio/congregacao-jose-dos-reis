@@ -144,6 +144,36 @@ export interface ParticipantPrivateInfo {
   updatedAt?: unknown;
 }
 
+export interface TrashedParticipant {
+  id: string;
+  originalParticipantId: string;
+  name: string;
+  category: ParticipantCategory;
+  active: boolean;
+  allowedParts: AllowedPartKey[];
+  isRegularPioneer?: boolean;
+  linkedUserId?: string;
+  lastAssignedAt?: string;
+  lastAssignedPart?: string;
+  previousGroupNumber?: number;
+  previousGroupName?: string;
+  phoneSnapshot?: string;
+  deleteReason: string;
+  deletedBy: string;
+  deletedByName: string;
+  deletedAtIso: string;
+  deletedAt?: unknown;
+}
+
+export interface PermanentDeleteCheckResult {
+  blocked: boolean;
+  deleted: boolean;
+  reasons: Array<{
+    label: string;
+    detail: string;
+  }>;
+}
+
 export interface WorkbookPart {
   id: string;
   number: string;

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  Download,
   Edit3,
   FileDown,
   FileSpreadsheet,
@@ -22,6 +21,7 @@ import {
   getServiceYearOptions,
 } from '../utils/s21Pdf';
 import { OFFICIAL_ELDERS, OFFICIAL_MINISTERIAL_SERVANTS, canonicalPublisherKey } from '../utils/workbookTemplates';
+import { exportS21SummaryToExcel } from '../utils/excelReports';
 
 interface CartoesS21PanelProps {
   roster: Array<S21CardPublisherInfo & { participantId?: string }>;
@@ -206,38 +206,29 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
     }
   };
 
-  const handleExportServiceYearCsv = () => {
-    const header = [
-      'Ano de Servico',
-      'Grupo',
-      'Publicador',
-      'Privilegio',
-      'Meses Ativos',
-      'Meses Pion Aux',
-      'Total Horas',
-      'Total Estudos',
-    ];
-    const rows = filteredRoster.map((pub) => {
-      const card = buildS21CardRows(pub.key, reports, selectedYear);
-      return [
-        selectedYear.id,
-        `"${pub.groupName.replace(/"/g, '""')}"`,
-        `"${pub.name.replace(/"/g, '""')}"`,
-        `"${pub.privilege}"`,
-        String(card.activeMonths),
-        String(card.auxPioneerMonths),
-        String(card.totalHours),
-        String(card.totalStudies),
-      ].join(',');
+  const handleExportServiceYearExcel = () => {
+    exportS21SummaryToExcel({
+      yearId: selectedYear.id,
+      yearLabel: selectedYear.label,
+      rows: filteredRoster.map((pub) => {
+        const card = buildS21CardRows(pub.key, reports, selectedYear);
+        const privLabel =
+          pub.isElderRole && pub.isRegularPioneer
+            ? 'Ancião · Pioneiro Regular'
+            : pub.isServantRole && pub.isRegularPioneer
+            ? 'Servo Ministerial · Pioneiro Regular'
+            : pub.privilege;
+        return {
+          groupName: pub.groupName,
+          name: pub.name,
+          privilege: privLabel,
+          activeMonths: card.activeMonths,
+          auxPioneerMonths: card.auxPioneerMonths,
+          totalHours: card.totalHours,
+          totalStudies: card.totalStudies,
+        };
+      }),
     });
-    const csv = ['\uFEFF' + header.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `resumo-cartoes-s21-${selectedYear.id}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   return (
@@ -271,11 +262,12 @@ export const CartoesS21Panel: React.FC<CartoesS21PanelProps> = ({
 
             <button
               type="button"
-              onClick={handleExportServiceYearCsv}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={handleExportServiceYearExcel}
+              title="Baixar resumo anual em planilha Excel (.xlsx)"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>Resumo CSV</span>
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+              <span>Resumo Excel (.xlsx)</span>
             </button>
 
             <button
