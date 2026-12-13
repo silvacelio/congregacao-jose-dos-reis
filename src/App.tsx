@@ -599,7 +599,11 @@ function AppContent() {
     let unsubTrash = () => {};
     if (isElder) {
       unsubTrash = onSnapshot(
-        query(collection(db, 'participantTrash'), limit(500)),
+        query(
+          collection(db, 'participantTrash'),
+          where('category', 'in', ['anciao', 'servo_ministerial', 'estudante']),
+          limit(500)
+        ),
         (snap) => {
           const list = snap.docs
             .map((d) => ({
@@ -610,7 +614,10 @@ function AppContent() {
           setTrashedParticipants(list);
           setTrashLoaded(true);
         },
-        (error) => handleFirestoreError(error, OperationType.LIST, 'participantTrash')
+        (error) => {
+          setTrashLoaded(true);
+          handleFirestoreError(error, OperationType.LIST, 'participantTrash');
+        }
       );
 
       unsubReqs = onSnapshot(
