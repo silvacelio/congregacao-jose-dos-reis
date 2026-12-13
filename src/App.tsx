@@ -1678,7 +1678,7 @@ function AppContent() {
           matchedHistoryIds.add(h.id);
         }
       }
-      if (matchedHistoryIds.size === 0) {
+      if (matchedHistoryIds.size === 0 && historyItems.length === 0) {
         const histSnap = await getDocs(
           query(
             collection(db, 'assignmentHistory'),

@@ -215,6 +215,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
   const [permTarget, setPermTarget] = useState<TrashedParticipant | null>(null);
   const [deletingPerm, setDeletingPerm] = useState(false);
   const [blockedResult, setBlockedResult] = useState<PermanentDeleteCheckResult | null>(null);
+  const [permError, setPermError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = searchTerm
@@ -250,6 +251,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
   const handleConfirmPermanentDelete = async () => {
     if (!permTarget || !isAdmin) return;
     setDeletingPerm(true);
+    setPermError(null);
     try {
       const result = await onPermanentDeleteParticipant(permTarget);
       if (result.blocked) {
@@ -257,7 +259,11 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
       } else if (result.deleted) {
         setPermTarget(null);
         setBlockedResult(null);
+      } else {
+        setPermError('Não foi possível concluir a exclusão permanente. Tente novamente.');
       }
+    } catch {
+      setPermError('Não foi possível excluir permanentemente este cadastro. Verifique sua conexão e permissões.');
     } finally {
       setDeletingPerm(false);
     }
@@ -375,6 +381,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
                       type="button"
                       onClick={() => {
                         setBlockedResult(null);
+                        setPermError(null);
                         setPermTarget(item);
                       }}
                       className="min-h-[42px] px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -489,12 +496,19 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
                   </span>
                 </div>
 
+                {permError && (
+                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                    {permError}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-end gap-2.5 pt-2">
                   <button
                     type="button"
                     disabled={deletingPerm}
                     onClick={() => {
                       setBlockedResult(null);
+                      setPermError(null);
                       setPermTarget(null);
                     }}
                     className="min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
