@@ -55,6 +55,11 @@ import {
   ParticipantS21Metadata,
   PermanentDeleteCheckResult,
   RegistrationRequest,
+  S61ChecklistMap,
+  S61DetailsMap,
+  S61QuestionAnswer,
+  S61QuestionsMap,
+  SecretaryTableRowEntry,
   ServiceReport,
   SpeakerAssignment,
   ThemeMode,
@@ -75,6 +80,7 @@ import {
   findCurrentWeekIndex,
   getInitialParticipantsSeed,
   getInitialWorkbookSeed,
+  LEGACY_REMOVED_PUBLISHERS,
   LEGACY_REPLACED_SEED_NAMES,
   OFFICIAL_ELDERS,
   OFFICIAL_MINISTERIAL_SERVANTS,
@@ -84,6 +90,12 @@ import {
   REMOVED_OFFICIAL_NAMES,
   resolveFieldGroupName,
 } from './utils/workbookTemplates';
+import {
+  S61_CHECKLIST_KEYS,
+  S61_DETAIL_KEYS,
+  S61_QUESTION_KEYS,
+  SECRETARY_TABLE_14_ROWS,
+} from './utils/circuitVisitPdf';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { RiverBackground } from './components/RiverBackground';
 import { WelcomeScreen } from './components/WelcomeScreen';
@@ -203,6 +215,7 @@ function AppContent() {
   const autoSyncedRef = useRef(false);
   const cleanedBibleReadingTitleRef = useRef(false);
   const migratedFieldGroupNamesRef = useRef(false);
+  const legacyRemovedSeededRef = useRef(false);
   const knownServiceReportIdsRef = useRef<Set<string>>(new Set());
   const serviceReportsLoadedRef = useRef(false);
 
@@ -2339,6 +2352,143 @@ function AppContent() {
     }
   };
 
+  // One-time non-destructive seeding of legacy removed names into Lixeira de Publicadores
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isElder || !participantsLoaded || !trashLoaded) return;
+    if (legacyRemovedSeededRef.current) return;
+
+    const LEGACY_REMOVED_SEED_KEY = 'jr_legacy_removed_v1';
+    let alreadySeeded = false;
+    try {
+      alreadySeeded = window.localStorage.getItem(LEGACY_REMOVED_SEED_KEY) === '1';
+    } catch {
+      alreadySeeded = false;
+    }
+    if (alreadySeeded) {
+      legacyRemovedSeededRef.current = true;
+      return;
+    }
+
+    legacyRemovedSeededRef.current = true;
+    void (async () => {
+      try {
+        const trashedKeySet = new Set(
+          trashedParticipants.map((t) => canonicalPublisherKey(t.name)).filter(Boolean)
+        );
+        const trashedIdSet = new Set(
+          trashedParticipants.flatMap((t) => [t.id, t.originalParticipantId].filter(Boolean))
+        );
+        const deleterName = (
+          profile?.displayName ||
+          firebaseUser.displayName ||
+          firebaseUser.email ||
+          'Ancião'
+        )
+          .trim()
+          .slice(0, 120);
+
+        const batch = writeBatch(db);
+        let ops = 0;
+
+        for (const entry of LEGACY_REMOVED_PUBLISHERS) {
+          const canonKey = canonicalPublisherKey(entry.name);
+          if (
+            (canonKey && trashedKeySet.has(canonKey)) ||
+            trashedIdSet.has(entry.trashId)
+          ) {
+            continue;
+          }
+
+          const activeMatch = participants.find(
+            (p) => canonicalPublisherKey(p.name) === canonKey
+          );
+          const targetId = activeMatch ? activeMatch.id : entry.trashId;
+          const trashRef = doc(db, 'participantTrash', targetId);
+          const existingSnap = await getDoc(trashRef);
+          if (existingSnap.exists()) {
+            if (activeMatch) {
+              batch.delete(doc(db, 'participants', activeMatch.id));
+              ops += 1;
+            }
+            continue;
+          }
+
+          const trashPayload: Record<string, unknown> = {
+            originalParticipantId: targetId,
+            name: (activeMatch?.name || entry.name).trim().slice(0, 120),
+            category: activeMatch?.category || 'estudante',
+            active: activeMatch ? Boolean(activeMatch.active) : false,
+            allowedParts:
+              activeMatch && Array.isArray(activeMatch.allowedParts)
+                ? activeMatch.allowedParts.slice(0, 12)
+                : ['leitura', 'ministerio'],
+            deleteReason: entry.deleteReason.slice(0, 300),
+            deletedBy: firebaseUser.uid,
+            deletedByName: deleterName || 'Ancião',
+            deletedAtIso: new Date().toISOString(),
+            deletedAt: serverTimestamp(),
+          };
+
+          if (activeMatch) {
+            if (typeof activeMatch.isRegularPioneer === 'boolean') {
+              trashPayload.isRegularPioneer = activeMatch.isRegularPioneer;
+            }
+            const matchedGroup = fieldGroups.find((g) =>
+              (g.memberKeys || []).some((k) => canonicalPublisherKey(k) === canonKey)
+            );
+            if (matchedGroup && matchedGroup.groupNumber >= 1 && matchedGroup.groupNumber <= 5) {
+              trashPayload.previousGroupNumber = matchedGroup.groupNumber;
+              trashPayload.previousGroupName = resolveFieldGroupName(
+                matchedGroup.groupNumber,
+                matchedGroup.name
+              ).slice(0, 80);
+              batch.update(doc(db, 'fieldGroups', matchedGroup.groupId), {
+                memberKeys: (matchedGroup.memberKeys || [])
+                  .filter((k) => canonicalPublisherKey(k) !== canonKey)
+                  .slice(0, 60),
+                updatedBy: firebaseUser.uid,
+                updatedAt: serverTimestamp(),
+              });
+              ops += 1;
+            }
+            const phoneSnap = participantPhones[activeMatch.id];
+            if (typeof phoneSnap === 'string' && phoneSnap.trim()) {
+              trashPayload.phoneSnapshot = phoneSnap.trim().slice(0, 40);
+            }
+            batch.delete(doc(db, 'participants', activeMatch.id));
+            ops += 1;
+          }
+
+          batch.set(trashRef, trashPayload);
+          ops += 1;
+          trashedKeySet.add(canonKey);
+        }
+
+        if (ops > 0) {
+          await batch.commit();
+        }
+        try {
+          window.localStorage.setItem(LEGACY_REMOVED_SEED_KEY, '1');
+        } catch {
+          // Ignore storage errors
+        }
+      } catch (err) {
+        console.error('Erro ao registrar lista de removidos:', err);
+      }
+    })();
+  }, [
+    authReady,
+    firebaseUser,
+    isElder,
+    participantsLoaded,
+    trashLoaded,
+    participants,
+    trashedParticipants,
+    fieldGroups,
+    participantPhones,
+    profile,
+  ]);
+
   // Auto-populate and keep official congregation roster synced for Elders
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || !participantsLoaded || !trashLoaded) return;
@@ -2685,6 +2835,64 @@ function AppContent() {
         }
       }
 
+      const allowedSecTableKeys = new Set(SECRETARY_TABLE_14_ROWS.map((r) => r.key));
+      const cleanSecretaryTable: SecretaryTableRowEntry[] = [];
+      if (Array.isArray(payload.secretaryTable)) {
+        for (const row of payload.secretaryTable.slice(0, 20)) {
+          if (!row || typeof row.key !== 'string' || !allowedSecTableKeys.has(row.key)) continue;
+          const cleanCount = String(row.count || '').trim().slice(0, 40);
+          const cleanNames = String(row.names || '').trim().slice(0, 1000);
+          if (cleanCount || cleanNames) {
+            cleanSecretaryTable.push({
+              key: row.key,
+              count: cleanCount,
+              names: cleanNames,
+            });
+          }
+        }
+      }
+      if (cleanSecretaryTable.length > 0) {
+        docBody.secretaryTable = cleanSecretaryTable;
+      }
+
+      const cleanChecklist: S61ChecklistMap = {};
+      if (payload.s61Checklist && typeof payload.s61Checklist === 'object') {
+        for (const key of S61_CHECKLIST_KEYS) {
+          if (payload.s61Checklist[key] === true) {
+            cleanChecklist[key] = true;
+          }
+        }
+      }
+      if (Object.keys(cleanChecklist).length > 0) {
+        docBody.s61Checklist = cleanChecklist;
+      }
+
+      const cleanDetails: S61DetailsMap = {};
+      if (payload.s61Details && typeof payload.s61Details === 'object') {
+        for (const key of S61_DETAIL_KEYS) {
+          const val = String(payload.s61Details[key] || '').trim().slice(0, 1200);
+          if (val) {
+            cleanDetails[key] = val;
+          }
+        }
+      }
+      if (Object.keys(cleanDetails).length > 0) {
+        docBody.s61Details = cleanDetails;
+      }
+
+      const cleanQuestions: S61QuestionsMap = {};
+      if (payload.s61Questions && typeof payload.s61Questions === 'object') {
+        for (const key of S61_QUESTION_KEYS) {
+          const val = payload.s61Questions[key];
+          if (val === 'S' || val === 'N' || val === 'NA') {
+            cleanQuestions[key] = val as S61QuestionAnswer;
+          }
+        }
+      }
+      if (Object.keys(cleanQuestions).length > 0) {
+        docBody.s61Questions = cleanQuestions;
+      }
+
       await setDoc(ref, docBody);
       showToast(
         existingSnap.exists()
@@ -2710,6 +2918,10 @@ function AppContent() {
         positivePoints: String(docBody.positivePoints),
         suggestionsReceived: String(docBody.suggestionsReceived),
         followUpsNeeded: String(docBody.followUpsNeeded),
+        secretaryTable: cleanSecretaryTable.length > 0 ? cleanSecretaryTable : undefined,
+        s61Checklist: Object.keys(cleanChecklist).length > 0 ? cleanChecklist : undefined,
+        s61Details: Object.keys(cleanDetails).length > 0 ? cleanDetails : undefined,
+        s61Questions: Object.keys(cleanQuestions).length > 0 ? cleanQuestions : undefined,
         createdBy: String(docBody.createdBy),
         updatedBy: firebaseUser.uid,
       };

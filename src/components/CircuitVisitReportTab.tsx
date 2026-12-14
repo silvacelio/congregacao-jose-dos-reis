@@ -4,18 +4,30 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
   Copy,
   Download,
   FileText,
   History,
+  ListChecks,
   Plus,
   Printer,
   Save,
   Search,
+  Table2,
   Trash2,
   X,
 } from 'lucide-react';
-import { CircuitVisitReport } from '../types';
+import {
+  CircuitVisitReport,
+  S61ChecklistMap,
+  S61DetailsMap,
+  S61QuestionAnswer,
+  S61QuestionsMap,
+  SecretaryTableRowEntry,
+} from '../types';
 import {
   buildCircuitVisitPlainText,
   downloadCircuitVisitTxt,
@@ -23,6 +35,12 @@ import {
   formatVisitDateBr,
   formatVisitPeriodLabel,
   generateCircuitVisitPdf,
+  hasS61ChecklistData,
+  hasS61QuestionsData,
+  hasSecretaryTableData,
+  S61_CHECKLIST_SECTIONS,
+  S61_QUESTIONS_LIST,
+  SECRETARY_TABLE_14_ROWS,
 } from '../utils/circuitVisitPdf';
 
 export type CircuitVisitSavePayload = Omit<
@@ -57,9 +75,37 @@ interface FormState {
   positivePoints: string;
   suggestionsReceived: string;
   followUpsNeeded: string;
+  secretaryTable: Record<string, { count: string; names: string }>;
+  s61Checklist: S61ChecklistMap;
+  s61Details: S61DetailsMap;
+  s61Questions: S61QuestionsMap;
 }
 
 const DEFAULT_CONGREGATION = 'Congregação José dos Reis';
+
+function buildEmptySecretaryTableMap(): Record<string, { count: string; names: string }> {
+  const map: Record<string, { count: string; names: string }> = {};
+  for (const row of SECRETARY_TABLE_14_ROWS) {
+    map[row.key] = { count: '', names: '' };
+  }
+  return map;
+}
+
+function hydrateSecretaryTableMap(
+  entries?: SecretaryTableRowEntry[]
+): Record<string, { count: string; names: string }> {
+  const map = buildEmptySecretaryTableMap();
+  if (!Array.isArray(entries)) return map;
+  for (const entry of entries) {
+    if (entry && typeof entry.key === 'string' && map[entry.key]) {
+      map[entry.key] = {
+        count: entry.count || '',
+        names: entry.names || '',
+      };
+    }
+  }
+  return map;
+}
 
 function getTodayIso(): string {
   const now = new Date();
@@ -90,6 +136,10 @@ function createEmptyForm(): FormState {
     positivePoints: '',
     suggestionsReceived: '',
     followUpsNeeded: '',
+    secretaryTable: buildEmptySecretaryTableMap(),
+    s61Checklist: {},
+    s61Details: {},
+    s61Questions: {},
   };
 }
 
@@ -114,6 +164,10 @@ function visitToForm(visit: CircuitVisitReport): FormState {
     positivePoints: visit.positivePoints || '',
     suggestionsReceived: visit.suggestionsReceived || '',
     followUpsNeeded: visit.followUpsNeeded || '',
+    secretaryTable: hydrateSecretaryTableMap(visit.secretaryTable),
+    s61Checklist: visit.s61Checklist ? { ...visit.s61Checklist } : {},
+    s61Details: visit.s61Details ? { ...visit.s61Details } : {},
+    s61Questions: visit.s61Questions ? { ...visit.s61Questions } : {},
   };
 }
 
@@ -152,6 +206,9 @@ export const CircuitVisitReportTab: React.FC<CircuitVisitReportTabProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+  const [showSecTableSection, setShowSecTableSection] = useState(true);
+  const [showS61ChecklistSection, setShowS61ChecklistSection] = useState(true);
+  const [showS61QuestionsSection, setShowS61QuestionsSection] = useState(true);
 
   // When visits arrive asynchronously after mount and user hasn't started editing, select latest visit
   useEffect(() => {
@@ -245,6 +302,46 @@ export const CircuitVisitReportTab: React.FC<CircuitVisitReportTabProps> = ({
     if (totPub !== undefined) report.totalPublishers = totPub;
     if (totReg !== undefined) report.totalRegularPioneers = totReg;
     if (totAux !== undefined) report.totalAuxiliaryPioneers = totAux;
+
+    const secRows: SecretaryTableRowEntry[] = [];
+    for (const def of SECRETARY_TABLE_14_ROWS) {
+      const entry = form.secretaryTable[def.key];
+      const count = (entry?.count || '').trim().slice(0, 40);
+      const names = (entry?.names || '').trim().slice(0, 1000);
+      if (count || names) {
+        secRows.push({ key: def.key, count, names });
+      }
+    }
+    if (secRows.length > 0) {
+      report.secretaryTable = secRows;
+    }
+
+    const cleanChecklist: S61ChecklistMap = {};
+    for (const [k, v] of Object.entries(form.s61Checklist)) {
+      if (v === true) cleanChecklist[k] = true;
+    }
+    if (Object.keys(cleanChecklist).length > 0) {
+      report.s61Checklist = cleanChecklist;
+    }
+
+    const cleanDetails: S61DetailsMap = {};
+    for (const [k, v] of Object.entries(form.s61Details)) {
+      const trimmed = (v || '').trim().slice(0, 1200);
+      if (trimmed) cleanDetails[k] = trimmed;
+    }
+    if (Object.keys(cleanDetails).length > 0) {
+      report.s61Details = cleanDetails;
+    }
+
+    const cleanQuestions: S61QuestionsMap = {};
+    for (const [k, v] of Object.entries(form.s61Questions)) {
+      if (v === 'S' || v === 'N' || v === 'NA') {
+        cleanQuestions[k] = v;
+      }
+    }
+    if (Object.keys(cleanQuestions).length > 0) {
+      report.s61Questions = cleanQuestions;
+    }
 
     return report;
   };
@@ -840,6 +937,376 @@ export const CircuitVisitReportTab: React.FC<CircuitVisitReportTabProps> = ({
             </div>
           </section>
 
+          {/* Section 4: QUADRO 14 DO SECRETÁRIO */}
+          <section className="rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowSecTableSection((v) => !v)}
+              className="w-full flex items-center justify-between gap-3 text-left border-b border-slate-200/80 dark:border-slate-800 pb-3 cursor-pointer"
+            >
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Table2 className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec]" />
+                  <span>14) Quadro do Secretário — Números e Nomes (*)</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Informe as quantidades; nas linhas marcadas com asterisco (*), informe também os nomes.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0e6ba8] dark:text-[#58b4ec] shrink-0">
+                <span>
+                  {
+                    SECRETARY_TABLE_14_ROWS.filter(
+                      (r) =>
+                        form.secretaryTable[r.key]?.count?.trim() ||
+                        form.secretaryTable[r.key]?.names?.trim()
+                    ).length
+                  }
+                  /{SECRETARY_TABLE_14_ROWS.length}
+                </span>
+                {showSecTableSection ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+
+            {showSecTableSection && (
+              <div className="overflow-x-auto rounded-xl border border-slate-300 dark:border-slate-700">
+                <table className="w-full text-xs sm:text-sm border-collapse min-w-[540px]">
+                  <thead>
+                    <tr className="bg-[#0284c7] text-white">
+                      <th className="px-3 py-2.5 text-left font-bold border-r border-white/25 w-[38%]">
+                        Situação
+                      </th>
+                      <th className="px-2.5 py-2.5 text-center font-bold border-r border-white/25 w-[16%]">
+                        Quant.
+                      </th>
+                      <th className="px-3 py-2.5 text-left font-bold w-[46%]">NOMES</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                    {SECRETARY_TABLE_14_ROWS.map((row, idx) => {
+                      const entry = form.secretaryTable[row.key] || { count: '', names: '' };
+                      return (
+                        <tr
+                          key={row.key}
+                          className={
+                            idx % 2 === 0
+                              ? 'bg-white dark:bg-slate-900'
+                              : 'bg-slate-50/70 dark:bg-slate-800/40'
+                          }
+                        >
+                          <td className="px-3 py-2 border-r border-slate-200 dark:border-slate-700 align-middle">
+                            <span
+                              className={
+                                row.requiresNames || row.key === 'numero_total'
+                                  ? 'font-bold text-slate-900 dark:text-white'
+                                  : 'font-medium text-slate-800 dark:text-slate-200'
+                              }
+                            >
+                              {row.label}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5 border-r border-slate-200 dark:border-slate-700 align-middle">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={40}
+                              aria-label={`Quantidade — ${row.label}`}
+                              value={entry.count}
+                              onChange={(e) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  secretaryTable: {
+                                    ...prev.secretaryTable,
+                                    [row.key]: {
+                                      ...(prev.secretaryTable[row.key] || { count: '', names: '' }),
+                                      count: e.target.value,
+                                    },
+                                  },
+                                }))
+                              }
+                              placeholder="0"
+                              className="w-full min-h-[36px] px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-center font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]/40"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5 align-middle">
+                            {row.defaultNamesNote && !entry.names ? (
+                              <div className="space-y-1">
+                                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 px-1">
+                                  {row.defaultNamesNote}
+                                </span>
+                                <input
+                                  type="text"
+                                  maxLength={1000}
+                                  aria-label={`Nomes ou observação — ${row.label}`}
+                                  value={entry.names}
+                                  onChange={(e) =>
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      secretaryTable: {
+                                        ...prev.secretaryTable,
+                                        [row.key]: {
+                                          ...(prev.secretaryTable[row.key] || {
+                                            count: '',
+                                            names: '',
+                                          }),
+                                          names: e.target.value,
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  placeholder="Observação opcional..."
+                                  className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]/40"
+                                />
+                              </div>
+                            ) : (
+                              <input
+                                type="text"
+                                maxLength={1000}
+                                aria-label={`Nomes — ${row.label}`}
+                                value={entry.names}
+                                onChange={(e) =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    secretaryTable: {
+                                      ...prev.secretaryTable,
+                                      [row.key]: {
+                                        ...(prev.secretaryTable[row.key] || {
+                                          count: '',
+                                          names: '',
+                                        }),
+                                        names: e.target.value,
+                                      },
+                                    },
+                                  }))
+                                }
+                                placeholder={
+                                  row.requiresNames
+                                    ? '* Digite os nomes separados por vírgula...'
+                                    : 'Observação opcional (somente Quant. exigida)'
+                                }
+                                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]/40"
+                              />
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Section 5: FORMULÁRIO S-61-T (12/25) — PÁGINA 1 */}
+          <section className="rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowS61ChecklistSection((v) => !v)}
+              className="w-full flex items-center justify-between gap-3 text-left border-b border-slate-200/80 dark:border-slate-800 pb-3 cursor-pointer"
+            >
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ListChecks className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec]" />
+                  <span>Formulário S-61-T (12/25) — Itens para a Visita</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Informações necessárias (Coordenador, Secretário e Superintendente de Serviço)
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0e6ba8] dark:text-[#58b4ec] shrink-0">
+                <span>
+                  {Object.values(form.s61Checklist).filter(Boolean).length}/14
+                </span>
+                {showS61ChecklistSection ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+
+            {showS61ChecklistSection && (
+              <div className="space-y-5">
+                {S61_CHECKLIST_SECTIONS.map((sec) => (
+                  <div
+                    key={sec.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-4 space-y-3"
+                  >
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0e6ba8] dark:text-[#58b4ec]">
+                        {sec.title}
+                      </h3>
+                      {sec.subtitle && (
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                          {sec.subtitle}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      {sec.items.map((item) => {
+                        const checked = Boolean(form.s61Checklist[item.key]);
+                        const detailVal = item.detailKey
+                          ? form.s61Details[item.detailKey] || ''
+                          : '';
+                        return (
+                          <div key={item.key} className="space-y-2">
+                            <label className="flex items-start gap-3 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    s61Checklist: {
+                                      ...prev.s61Checklist,
+                                      [item.key]: e.target.checked,
+                                    },
+                                  }))
+                                }
+                                className="mt-1 w-4 h-4 rounded border-slate-300 text-[#0e6ba8] focus:ring-[#0e6ba8] shrink-0"
+                              />
+                              <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                                {item.label}
+                              </span>
+                            </label>
+
+                            {item.detailKey && (
+                              <div className="pl-7">
+                                <input
+                                  type="text"
+                                  maxLength={1200}
+                                  aria-label={item.detailLabel || item.label}
+                                  value={detailVal}
+                                  onChange={(e) =>
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      s61Details: {
+                                        ...prev.s61Details,
+                                        [item.detailKey!]: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder={item.detailPlaceholder || 'Detalhes...'}
+                                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0e6ba8]/40"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Section 6: FORMULÁRIO S-61-T (12/25) — PÁGINA 2 (PERGUNTAS S/N/NA) */}
+          <section className="rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowS61QuestionsSection((v) => !v)}
+              className="w-full flex items-center justify-between gap-3 text-left border-b border-slate-200/80 dark:border-slate-800 pb-3 cursor-pointer"
+            >
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ClipboardCheck className="w-4 h-4 text-[#0e6ba8] dark:text-[#58b4ec]" />
+                  <span>Formulário S-61-T (12/25) — Questionário (Página 2)</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Marque Sim (S), Não (N) ou Não Aplicável (NA) para cada uma das 15 perguntas
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0e6ba8] dark:text-[#58b4ec] shrink-0">
+                <span>
+                  {
+                    Object.values(form.s61Questions).filter(
+                      (v) => v === 'S' || v === 'N' || v === 'NA'
+                    ).length
+                  }
+                  /{S61_QUESTIONS_LIST.length}
+                </span>
+                {showS61QuestionsSection ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </span>
+            </button>
+
+            {showS61QuestionsSection && (
+              <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                {S61_QUESTIONS_LIST.map((q) => {
+                  const selected = form.s61Questions[q.key] || '';
+                  const options: Array<{ code: S61QuestionAnswer; label: string }> = q.allowNA
+                    ? [
+                        { code: 'S', label: 'S' },
+                        { code: 'N', label: 'N' },
+                        { code: 'NA', label: 'NA' },
+                      ]
+                    : [
+                        { code: 'S', label: 'S' },
+                        { code: 'N', label: 'N' },
+                      ];
+
+                  return (
+                    <div
+                      key={q.key}
+                      className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                    >
+                      <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 leading-relaxed flex-1">
+                        <span className="font-bold text-[#0e6ba8] dark:text-[#58b4ec] mr-1.5 font-mono-num">
+                          {q.number}.
+                        </span>
+                        {q.text}
+                      </p>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {options.map((opt) => {
+                          const isActive = selected === opt.code;
+                          const activeStyle =
+                            opt.code === 'S'
+                              ? 'bg-[#16a34a] border-[#16a34a] text-white'
+                              : opt.code === 'N'
+                              ? 'bg-rose-600 border-rose-600 text-white'
+                              : 'bg-slate-700 border-slate-700 text-white dark:bg-slate-600 dark:border-slate-600';
+
+                          return (
+                            <button
+                              key={opt.code}
+                              type="button"
+                              onClick={() =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  s61Questions: {
+                                    ...prev.s61Questions,
+                                    [q.key]: isActive ? '' : opt.code,
+                                  },
+                                }))
+                              }
+                              className={`min-h-[36px] min-w-[44px] px-2.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                                isActive
+                                  ? activeStyle
+                                  : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
           {/* Bottom Save & Report Actions */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
             <button
@@ -1093,6 +1560,131 @@ export const CircuitVisitReportTab: React.FC<CircuitVisitReportTabProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* 4. Quadro 14 do Secretário */}
+              {hasSecretaryTableData(previewReport.secretaryTable) && (
+                <div className="space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    4. Quadro do Secretário — Números e Nomes (*)
+                  </h4>
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-[#0284c7] text-white">
+                          <th className="px-3 py-2 text-left font-bold">Situação</th>
+                          <th className="px-3 py-2 text-center font-bold">Quant.</th>
+                          <th className="px-3 py-2 text-left font-bold">NOMES</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                        {SECRETARY_TABLE_14_ROWS.map((def, idx) => {
+                          const saved = previewReport.secretaryTable?.find(
+                            (r) => r.key === def.key
+                          );
+                          return (
+                            <tr
+                              key={def.key}
+                              className={
+                                idx % 2 === 0
+                                  ? 'bg-white dark:bg-slate-900'
+                                  : 'bg-slate-50/80 dark:bg-slate-800/40'
+                              }
+                            >
+                              <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                                {def.label}
+                              </td>
+                              <td className="px-3 py-2 text-center font-bold font-mono-num text-slate-900 dark:text-white">
+                                {saved?.count?.trim() || '—'}
+                              </td>
+                              <td className="px-3 py-2 text-slate-700 dark:text-slate-300">
+                                {saved?.names?.trim()
+                                  ? def.defaultNamesNote
+                                    ? `${def.defaultNamesNote}: ${saved.names.trim()}`
+                                    : saved.names.trim()
+                                  : def.defaultNamesNote || '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* 5. Formulário S-61-T — Itens para a Visita */}
+              {hasS61ChecklistData(previewReport.s61Checklist, previewReport.s61Details) && (
+                <div className="space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    5. Formulário S-61-T (12/25) — Itens para a Visita
+                  </h4>
+                  <div className="space-y-3 text-xs sm:text-sm">
+                    {S61_CHECKLIST_SECTIONS.map((sec) => (
+                      <div
+                        key={sec.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2"
+                      >
+                        <p className="font-bold text-[#0e6ba8] dark:text-[#58b4ec]">
+                          {sec.title}
+                        </p>
+                        <ul className="space-y-1.5">
+                          {sec.items.map((item) => {
+                            const checked = Boolean(previewReport.s61Checklist?.[item.key]);
+                            const detail = item.detailKey
+                              ? (previewReport.s61Details?.[item.detailKey] || '').trim()
+                              : '';
+                            return (
+                              <li key={item.key} className="space-y-0.5">
+                                <p className="text-slate-800 dark:text-slate-200">
+                                  <span className="font-mono font-bold mr-1.5">
+                                    {checked ? '[X]' : '[ ]'}
+                                  </span>
+                                  {item.label}
+                                </p>
+                                {detail && (
+                                  <p className="pl-6 text-slate-600 dark:text-slate-300 italic">
+                                    {item.detailLabel || 'Detalhes'}: {detail}
+                                  </p>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 6. Formulário S-61-T — Questionário */}
+              {hasS61QuestionsData(previewReport.s61Questions) && (
+                <div className="space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    6. Formulário S-61-T (12/25) — Questionário (Página 2)
+                  </h4>
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-200 dark:divide-slate-700 text-xs sm:text-sm">
+                    {S61_QUESTIONS_LIST.map((q) => {
+                      const ans = previewReport.s61Questions?.[q.key] || '';
+                      const label =
+                        ans === 'S' ? 'SIM' : ans === 'N' ? 'NÃO' : ans === 'NA' ? 'N/A' : '—';
+                      return (
+                        <div
+                          key={q.key}
+                          className="px-4 py-2.5 flex items-start justify-between gap-3"
+                        >
+                          <span className="text-slate-800 dark:text-slate-200">
+                            <strong className="mr-1.5 font-mono-num">{q.number}.</strong>
+                            {q.text}
+                          </span>
+                          <span className="font-bold font-mono shrink-0 text-slate-900 dark:text-white">
+                            {label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -885,12 +885,47 @@ export const REMOVED_OFFICIAL_NAMES = new Set<string>([
   'edison vieira goes',
   'edison vieira goes (removido)',
   'edlson vieira goes',
+  'matheus',
   'matheus gabriel de carvalho de abuquerque',
   'matheus gabriel de carvalho de abuquerque (removido)',
   'matheus gabriel de carvalho de albuquerque',
+  'rebeca alecrin',
+  'rebeca alecrim',
   'silvia sodre',
   'silvia sodre (removida)',
 ]);
+
+export const LEGACY_REMOVED_PUBLISHERS: Array<{
+  trashId: string;
+  name: string;
+  deleteReason: string;
+}> = [
+  {
+    trashId: 'legacy-rem-edison-vieira-goes',
+    name: 'EDISON VIEIRA GOES',
+    deleteReason: 'Removido — registro histórico incluído na pasta de removidos',
+  },
+  {
+    trashId: 'legacy-rem-silvia-sodre',
+    name: 'SILVIA SODRE',
+    deleteReason: 'Removida — registro histórico incluído na pasta de removidos',
+  },
+  {
+    trashId: 'legacy-rem-rebeca-alecrin',
+    name: 'Rebeca Alecrin',
+    deleteReason: 'Removida — registro histórico incluído na pasta de removidos',
+  },
+  {
+    trashId: 'legacy-rem-matheus',
+    name: 'Matheus',
+    deleteReason: 'Removido — registro histórico incluído na pasta de removidos',
+  },
+  {
+    trashId: 'legacy-rem-matheus-gabriel-abuquerque',
+    name: 'MATHEUS GABRIEL DE CARVALHO DE ABUQUERQUE',
+    deleteReason: 'Removido — registro histórico incluído na pasta de removidos',
+  },
+];
 
 // Nomes de versões anteriores da lista que foram substituídos pela lista oficial do Secretário
 export const LEGACY_REPLACED_SEED_NAMES = new Set<string>([

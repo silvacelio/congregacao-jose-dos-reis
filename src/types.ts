@@ -297,6 +297,17 @@ export interface RegistrationRequest {
   updatedAt?: unknown;
 }
 
+export interface SecretaryTableRowEntry {
+  key: string;
+  count: string;
+  names: string;
+}
+
+export type S61ChecklistMap = Record<string, boolean>;
+export type S61DetailsMap = Record<string, string>;
+export type S61QuestionAnswer = 'S' | 'N' | 'NA' | '';
+export type S61QuestionsMap = Record<string, S61QuestionAnswer>;
+
 export interface CircuitVisitReport {
   visitId: string;
   visitDate: string;
@@ -315,9 +326,14 @@ export interface CircuitVisitReport {
   positivePoints: string;
   suggestionsReceived: string;
   followUpsNeeded: string;
+  secretaryTable?: SecretaryTableRowEntry[];
+  s61Checklist?: S61ChecklistMap;
+  s61Details?: S61DetailsMap;
+  s61Questions?: S61QuestionsMap;
   createdBy: string;
   updatedBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
 
