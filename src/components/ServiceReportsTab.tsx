@@ -28,6 +28,7 @@ import {
   AllowedPartKey,
   FieldServiceGroup,
   GroupVisit,
+  InactivePastoringRecord,
   MeetingAttendance,
   Participant,
   ParticipantCategory,
@@ -39,6 +40,10 @@ import {
 import { CartoesS21Panel } from './CartoesS21Panel';
 import { AssistenciaPanel } from './AssistenciaPanel';
 import { VisitasGruposPanel } from './VisitasGruposPanel';
+import {
+  InactivePastoringPanel,
+  InactivePastoringSavePayload,
+} from './InactivePastoringPanel';
 import {
   MoveToTrashConfirmModal,
   PublisherTrashModal,
@@ -80,6 +85,7 @@ interface ServiceReportsTabProps {
   fieldGroups: FieldServiceGroup[];
   groupVisits?: GroupVisit[];
   meetingAttendance?: MeetingAttendance[];
+  inactivePastoringRecords?: InactivePastoringRecord[];
   initialMonth?: string;
   initialGroupNumber?: number;
   onSaveReport: (report: Omit<ServiceReport, 'id'>) => Promise<void>;
@@ -133,6 +139,8 @@ interface ServiceReportsTabProps {
     payload: Omit<MeetingAttendance, 'updatedBy' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
   onDeleteAttendance?: (monthKey: string) => Promise<void>;
+  onSaveInactivePastoring?: (payload: InactivePastoringSavePayload) => Promise<void>;
+  onDeleteInactivePastoring?: (recordId: string) => Promise<void>;
 }
 
 const PUBLIC_APP_ORIGIN = 'https://congregacao-jose-dos-reis.vercel.app';
@@ -212,6 +220,7 @@ type ElderReportsSection =
   | 'visitas'
   | 'cartoes_s21'
   | 'assistencia'
+  | 'inativos'
   | 'enviar_relatorio';
 
 interface RosterEntry {
@@ -247,6 +256,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   fieldGroups,
   groupVisits = [],
   meetingAttendance = [],
+  inactivePastoringRecords = [],
   initialMonth,
   initialGroupNumber,
   onSaveReport,
@@ -264,6 +274,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   onDeleteGroupVisit,
   onSaveAttendance,
   onDeleteAttendance,
+  onSaveInactivePastoring,
+  onDeleteInactivePastoring,
 }) => {
   const defaultMonth = useMemo(() => {
     if (initialMonth && MONTHS_LIST.some((m) => m.value === initialMonth)) {
@@ -1861,6 +1873,15 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 { id: 'visitas', label: 'Visitas aos Grupos' },
                 { id: 'cartoes_s21', label: 'Cartões S-21' },
                 { id: 'assistencia', label: 'Assistência (S-88)' },
+                {
+                  id: 'inativos',
+                  label:
+                    inactivePastoringRecords.filter((r) => r.status !== 'reativado').length > 0
+                      ? `Inativos & Afastados (${
+                          inactivePastoringRecords.filter((r) => r.status !== 'reativado').length
+                        })`
+                      : 'Inativos & Afastados',
+                },
                 { id: 'enviar_relatorio', label: 'Enviar Relatório' },
               ] as { id: ElderReportsSection; label: string }[]
             ).map((sec) => {
@@ -1935,6 +1956,13 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
           initialMonthKey={trackingMonth}
           onSaveAttendance={onSaveAttendance ?? (async () => {})}
           onDeleteAttendance={onDeleteAttendance ?? (async () => {})}
+        />
+      ) : isElder && activeSection === 'inativos' ? (
+        <InactivePastoringPanel
+          records={inactivePastoringRecords}
+          participants={participants}
+          onSaveRecord={onSaveInactivePastoring ?? (async () => {})}
+          onDeleteRecord={onDeleteInactivePastoring ?? (async () => {})}
         />
       ) : isElder && activeSection === 'enviar_relatorio' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

@@ -336,4 +336,37 @@ export interface CircuitVisitReport {
   updatedAt?: unknown;
 }
 
+export type InactivePastoringRole =
+  | 'anciao'
+  | 'servo_ministerial'
+  | 'pioneiro_regular'
+  | 'publicador';
+
+export type InactiveReasonCategory =
+  | 'desanimo'
+  | 'doenca'
+  | 'trabalho'
+  | 'questao_familiar'
+  | 'mudanca_sem_contato'
+  | 'outro';
+
+export type InactivePastoringStatus = 'inativo' | 'em_acompanhamento' | 'reativado';
+
+export interface InactivePastoringRecord {
+  id: string;
+  personName: string;
+  participantId?: string;
+  roles: InactivePastoringRole[];
+  reasonCategory: InactiveReasonCategory;
+  status: InactivePastoringStatus;
+  inactiveSince: string;
+  shepherdAssigned: string;
+  notes: string;
+  updatedBy: string;
+  updatedByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+
 

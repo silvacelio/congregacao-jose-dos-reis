@@ -3,6 +3,7 @@ import {
   Bell,
   Briefcase,
   Check,
+  HeartHandshake,
   History,
   LogOut,
   MessageCircle,
@@ -23,6 +24,7 @@ import {
   AssignmentHistoryItem,
   CircuitVisitReport,
   FontScale,
+  InactivePastoringRecord,
   Participant,
   ParticipantCategory,
   PermanentDeleteCheckResult,
@@ -37,6 +39,10 @@ import {
   CircuitVisitReportTab,
   CircuitVisitSavePayload,
 } from './CircuitVisitReportTab';
+import {
+  InactivePastoringPanel,
+  InactivePastoringSavePayload,
+} from './InactivePastoringPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   MoveToTrashConfirmModal,
@@ -98,6 +104,9 @@ interface ParticipantsAndMoreViewProps {
   circuitVisits: CircuitVisitReport[];
   onSaveCircuitVisit: (payload: CircuitVisitSavePayload) => Promise<CircuitVisitReport | void>;
   onDeleteCircuitVisit: (visitId: string) => Promise<void>;
+  inactivePastoringRecords?: InactivePastoringRecord[];
+  onSaveInactivePastoring?: (payload: InactivePastoringSavePayload) => Promise<void>;
+  onDeleteInactivePastoring?: (recordId: string) => Promise<void>;
   onOpenPortalSelector?: () => void;
   onRequestElderAccess?: () => Promise<void>;
   onSignOut: () => void;
@@ -109,7 +118,8 @@ type SubSection =
   | 'lixeira'
   | 'notificacoes'
   | 'historico'
-  | 'visita_superintendente';
+  | 'visita_superintendente'
+  | 'inativos_pastoreio';
 
 export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = ({
   profile,
@@ -139,6 +149,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
   circuitVisits,
   onSaveCircuitVisit,
   onDeleteCircuitVisit,
+  inactivePastoringRecords = [],
+  onSaveInactivePastoring,
+  onDeleteInactivePastoring,
   onOpenPortalSelector,
   onRequestElderAccess,
   onSignOut,
@@ -385,6 +398,33 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                 </div>
                 <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
               </button>
+
+              {isElder && (
+                <button
+                  type="button"
+                  onClick={() => setSubSection('inativos_pastoreio')}
+                  className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <div className="w-10 h-10 shrink-0 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-700 dark:text-amber-300">
+                      <HeartHandshake className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
+                        Inativos & Afastados (Pastoreio)
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        {
+                          inactivePastoringRecords.filter((r) => r.status !== 'reativado')
+                            .length
+                        }{' '}
+                        em acompanhamento · Anciãos, Servos, Pioneiros e Publicadores
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -909,6 +949,16 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
             </div>
           </section>
         )
+      )}
+
+      {/* SUBSECTION: INATIVOS E AFASTADOS (PASTOREIO) */}
+      {subSection === 'inativos_pastoreio' && isElder && (
+        <InactivePastoringPanel
+          records={inactivePastoringRecords}
+          participants={participants}
+          onSaveRecord={onSaveInactivePastoring ?? (async () => {})}
+          onDeleteRecord={onDeleteInactivePastoring ?? (async () => {})}
+        />
       )}
 
       {/* Participant History Modal */}

@@ -49,6 +49,7 @@ import {
   FieldServiceGroup,
   FontScale,
   GroupVisit,
+  InactivePastoringRecord,
   MeetingAttendance,
   Participant,
   ParticipantCategory,
@@ -106,6 +107,7 @@ import { ParticipantsAndMoreView } from './components/ParticipantsAndMoreView';
 import { ServiceReportsTab } from './components/ServiceReportsTab';
 import { OradoresTab } from './components/OradoresTab';
 import { CircuitVisitSavePayload } from './components/CircuitVisitReportTab';
+import { InactivePastoringSavePayload } from './components/InactivePastoringPanel';
 import { PortalSelectorModal } from './components/PortalSelectorModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
@@ -202,6 +204,9 @@ function AppContent() {
   const [fieldGroups, setFieldGroups] = useState<FieldServiceGroup[]>([]);
   const [groupVisits, setGroupVisits] = useState<GroupVisit[]>([]);
   const [meetingAttendance, setMeetingAttendance] = useState<MeetingAttendance[]>([]);
+  const [inactivePastoringRecords, setInactivePastoringRecords] = useState<InactivePastoringRecord[]>(
+    []
+  );
   const [speakerAssignments, setSpeakerAssignments] = useState<SpeakerAssignment[]>([]);
 
   const [activeNoteTarget, setActiveNoteTarget] = useState<{
@@ -615,6 +620,7 @@ function AppContent() {
     let unsubGroupVisits = () => {};
     let unsubAttendance = () => {};
     let unsubTrash = () => {};
+    let unsubInactivePastoring = () => {};
     if (isElder) {
       unsubTrash = onSnapshot(
         query(
@@ -706,12 +712,26 @@ function AppContent() {
         },
         (error) => handleFirestoreError(error, OperationType.LIST, 'meetingAttendance')
       );
+
+      unsubInactivePastoring = onSnapshot(
+        query(
+          collection(db, 'inactivePastoring'),
+          where('status', 'in', ['inativo', 'em_acompanhamento', 'reativado']),
+          limit(500)
+        ),
+        (snap) => {
+          const list = snap.docs.map((d) => d.data() as InactivePastoringRecord);
+          setInactivePastoringRecords(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'inactivePastoring')
+      );
     } else {
       setTrashedParticipants([]);
       setTrashLoaded(true);
       setFieldGroups([]);
       setGroupVisits([]);
       setMeetingAttendance([]);
+      setInactivePastoringRecords([]);
     }
 
     return () => {
@@ -724,6 +744,7 @@ function AppContent() {
       unsubFieldGroups();
       unsubGroupVisits();
       unsubAttendance();
+      unsubInactivePastoring();
     };
   }, [authReady, firebaseUser, isElder]);
 
@@ -2940,6 +2961,72 @@ function AppContent() {
     }
   };
 
+  const handleSaveInactivePastoring = async (payload: InactivePastoringSavePayload) => {
+    if (!firebaseUser || !isElder) return;
+    const safeId = payload.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+    const safeName = payload.personName.trim().slice(0, 120);
+    if (safeName.length < 2) {
+      showToast('Informe o nome completo (mínimo 2 caracteres).');
+      return;
+    }
+
+    const allowedRoles = new Set(['anciao', 'servo_ministerial', 'pioneiro_regular', 'publicador']);
+    const cleanRoles = Array.from(
+      new Set((payload.roles || []).filter((r) => allowedRoles.has(r)))
+    ).slice(0, 4);
+    if (cleanRoles.length === 0) cleanRoles.push('publicador');
+
+    const updaterName = (
+      profile?.displayName ||
+      firebaseUser.displayName ||
+      firebaseUser.email ||
+      'Ancião'
+    )
+      .trim()
+      .slice(0, 120);
+
+    const ref = doc(db, 'inactivePastoring', safeId);
+    try {
+      const existingSnap = await getDoc(ref);
+      const body: Record<string, unknown> = {
+        id: safeId,
+        personName: safeName,
+        roles: cleanRoles,
+        reasonCategory: payload.reasonCategory,
+        status: payload.status,
+        inactiveSince: (payload.inactiveSince || '').trim().slice(0, 40),
+        shepherdAssigned: (payload.shepherdAssigned || '').trim().slice(0, 120),
+        notes: (payload.notes || '').trim().slice(0, 3000),
+        updatedBy: firebaseUser.uid,
+        updatedByName: updaterName || 'Ancião',
+        createdAt: existingSnap.exists() ? existingSnap.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (payload.participantId && payload.participantId.trim()) {
+        body.participantId = payload.participantId.trim().slice(0, 128);
+      }
+
+      await setDoc(ref, body);
+      showToast(
+        existingSnap.exists()
+          ? `Acompanhamento de ${safeName} atualizado.`
+          : `Registro de ${safeName} salvo na aba Inativos & Afastados.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `inactivePastoring/${safeId}`);
+    }
+  };
+
+  const handleDeleteInactivePastoring = async (recordId: string) => {
+    if (!firebaseUser || !isElder || !recordId) return;
+    try {
+      await deleteDoc(doc(db, 'inactivePastoring', recordId));
+      showToast('Registro de acompanhamento removido.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `inactivePastoring/${recordId}`);
+    }
+  };
+
   const handleSaveServiceReport = async (payload: Omit<ServiceReport, 'id'>) => {
     const safeName = payload.publisherName.trim().slice(0, 120);
     if (safeName.length < 2) {
@@ -3592,6 +3679,7 @@ function AppContent() {
             fieldGroups={fieldGroups}
             groupVisits={groupVisits}
             meetingAttendance={meetingAttendance}
+            inactivePastoringRecords={inactivePastoringRecords}
             initialMonth={initialUrlContext.reportMonth}
             initialGroupNumber={initialUrlContext.groupNumber}
             onSaveReport={handleSaveServiceReport}
@@ -3609,6 +3697,8 @@ function AppContent() {
             onDeleteGroupVisit={handleDeleteGroupVisit}
             onSaveAttendance={handleSaveMeetingAttendance}
             onDeleteAttendance={handleDeleteMeetingAttendance}
+            onSaveInactivePastoring={handleSaveInactivePastoring}
+            onDeleteInactivePastoring={handleDeleteInactivePastoring}
           />
         )}
 
@@ -3653,6 +3743,9 @@ function AppContent() {
             circuitVisits={circuitVisits}
             onSaveCircuitVisit={handleSaveCircuitVisit}
             onDeleteCircuitVisit={handleDeleteCircuitVisit}
+            inactivePastoringRecords={inactivePastoringRecords}
+            onSaveInactivePastoring={handleSaveInactivePastoring}
+            onDeleteInactivePastoring={handleDeleteInactivePastoring}
             onOpenPortalSelector={() => setShowPortalSelector(true)}
             onRequestElderAccess={handleRequestElderAccess}
             onSignOut={handleSignOut}
