@@ -52,6 +52,7 @@ import {
   MeetingAttendance,
   Participant,
   ParticipantCategory,
+  ParticipantS21Metadata,
   PermanentDeleteCheckResult,
   RegistrationRequest,
   ServiceReport,
@@ -181,6 +182,9 @@ function AppContent() {
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [registrationRequests, setRegistrationRequests] = useState<RegistrationRequest[]>([]);
   const [participantPhones, setParticipantPhones] = useState<Record<string, string>>({});
+  const [participantS21Meta, setParticipantS21Meta] = useState<
+    Record<string, ParticipantS21Metadata>
+  >({});
   const [circuitVisits, setCircuitVisits] = useState<CircuitVisitReport[]>([]);
   const [serviceReports, setServiceReports] = useState<ServiceReport[]>([]);
   const [fieldGroups, setFieldGroups] = useState<FieldServiceGroup[]>([]);
@@ -286,6 +290,7 @@ function AppContent() {
         setNotifications([]);
         setRegistrationRequests([]);
         setParticipantPhones({});
+        setParticipantS21Meta({});
         setCircuitVisits([]);
         setServiceReports([]);
         setFieldGroups([]);
@@ -1300,6 +1305,21 @@ function AppContent() {
     }
   };
 
+  const extractS21MetaFromData = (
+    data?: Record<string, unknown>
+  ): ParticipantS21Metadata => {
+    const rawGender = data?.gender;
+    const rawHope = data?.hope;
+    return {
+      birthDate: typeof data?.birthDate === 'string' ? data.birthDate.slice(0, 20) : '',
+      baptismDate: typeof data?.baptismDate === 'string' ? data.baptismDate.slice(0, 20) : '',
+      gender: rawGender === 'M' || rawGender === 'F' ? rawGender : '',
+      hope: rawHope === 'outras_ovelhas' || rawHope === 'ungido' ? rawHope : '',
+      isSpecialPioneer: Boolean(data?.isSpecialPioneer),
+      isFieldMissionary: Boolean(data?.isFieldMissionary),
+    };
+  };
+
   const loadParticipantPhone = async (participantId: string): Promise<string> => {
     if (!firebaseUser || !isElder || !participantId) return '';
     if (Object.prototype.hasOwnProperty.call(participantPhones, participantId)) {
@@ -1308,13 +1328,77 @@ function AppContent() {
     try {
       const ref = doc(db, 'participants', participantId, 'private', 'info');
       const snap = await getDoc(ref);
-      const phone = snap.exists() ? String(snap.data()?.phone || '') : '';
+      const data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
+      const phone = data ? String(data.phone || '') : '';
+      const meta = extractS21MetaFromData(data);
       setParticipantPhones((prev) => ({ ...prev, [participantId]: phone }));
+      setParticipantS21Meta((prev) => ({ ...prev, [participantId]: meta }));
       return phone;
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `participants/${participantId}/private/info`);
       return '';
     }
+  };
+
+  const loadParticipantS21Meta = async (
+    participantId: string
+  ): Promise<ParticipantS21Metadata> => {
+    if (!firebaseUser || !isElder || !participantId) return {};
+    if (Object.prototype.hasOwnProperty.call(participantS21Meta, participantId)) {
+      return participantS21Meta[participantId];
+    }
+    try {
+      const ref = doc(db, 'participants', participantId, 'private', 'info');
+      const snap = await getDoc(ref);
+      const data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
+      const phone = data ? String(data.phone || '') : '';
+      const meta = extractS21MetaFromData(data);
+      setParticipantPhones((prev) =>
+        Object.prototype.hasOwnProperty.call(prev, participantId)
+          ? prev
+          : { ...prev, [participantId]: phone }
+      );
+      setParticipantS21Meta((prev) => ({ ...prev, [participantId]: meta }));
+      return meta;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `participants/${participantId}/private/info`);
+      return {};
+    }
+  };
+
+  const loadBatchParticipantS21Meta = async (
+    participantIds: string[]
+  ): Promise<Record<string, ParticipantS21Metadata>> => {
+    if (!firebaseUser || !isElder) return participantS21Meta;
+    const uniqueIds = Array.from(new Set(participantIds.filter(Boolean)));
+    const uncached = uniqueIds.filter(
+      (id) => !Object.prototype.hasOwnProperty.call(participantS21Meta, id)
+    );
+    const merged: Record<string, ParticipantS21Metadata> = { ...participantS21Meta };
+    if (uncached.length === 0) return merged;
+
+    const fetchedPhones: Record<string, string> = {};
+    const fetchedMeta: Record<string, ParticipantS21Metadata> = {};
+
+    for (let i = 0; i < uncached.length; i += 20) {
+      const chunk = uncached.slice(i, i + 20);
+      await Promise.all(
+        chunk.map(async (pid) => {
+          try {
+            const snap = await getDoc(doc(db, 'participants', pid, 'private', 'info'));
+            const data = snap.exists() ? (snap.data() as Record<string, unknown>) : undefined;
+            fetchedPhones[pid] = data ? String(data.phone || '') : '';
+            fetchedMeta[pid] = extractS21MetaFromData(data);
+          } catch {
+            fetchedMeta[pid] = {};
+          }
+        })
+      );
+    }
+
+    setParticipantPhones((prev) => ({ ...fetchedPhones, ...prev }));
+    setParticipantS21Meta((prev) => ({ ...prev, ...fetchedMeta }));
+    return { ...merged, ...fetchedMeta };
   };
 
   const saveParticipantPhone = async (
@@ -1327,19 +1411,74 @@ function AppContent() {
     const ref = doc(db, 'participants', participantId, 'private', 'info');
     try {
       const existingSnap = await getDoc(ref);
-      const existingNotes = existingSnap.exists() ? existingSnap.data()?.notes : undefined;
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Record<string, unknown>)
+        : undefined;
+      const existingMeta = extractS21MetaFromData(existingData);
       const privatePayload: Record<string, unknown> = {
         phone: safePhone,
         updatedAt: serverTimestamp(),
       };
-      if (typeof existingNotes === 'string') {
-        privatePayload.notes = existingNotes.slice(0, 1000);
+      if (typeof existingData?.notes === 'string') {
+        privatePayload.notes = existingData.notes.slice(0, 1000);
+      }
+      if (existingMeta.birthDate) privatePayload.birthDate = existingMeta.birthDate;
+      if (existingMeta.baptismDate) privatePayload.baptismDate = existingMeta.baptismDate;
+      if (existingMeta.gender) privatePayload.gender = existingMeta.gender;
+      if (existingMeta.hope) privatePayload.hope = existingMeta.hope;
+      if (typeof existingData?.isSpecialPioneer === 'boolean') {
+        privatePayload.isSpecialPioneer = existingData.isSpecialPioneer;
+      }
+      if (typeof existingData?.isFieldMissionary === 'boolean') {
+        privatePayload.isFieldMissionary = existingData.isFieldMissionary;
       }
       await setDoc(ref, privatePayload);
       setParticipantPhones((prev) => ({ ...prev, [participantId]: safePhone }));
       if (!silent) {
         showToast('WhatsApp do participante salvo com segurança.');
       }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `participants/${participantId}/private/info`);
+    }
+  };
+
+  const saveParticipantS21Meta = async (
+    participantId: string,
+    meta: ParticipantS21Metadata
+  ): Promise<void> => {
+    if (!firebaseUser || !isElder || !participantId) return;
+    const ref = doc(db, 'participants', participantId, 'private', 'info');
+    const cleanMeta: ParticipantS21Metadata = {
+      birthDate: (meta.birthDate || '').trim().slice(0, 20),
+      baptismDate: (meta.baptismDate || '').trim().slice(0, 20),
+      gender: meta.gender === 'M' || meta.gender === 'F' ? meta.gender : '',
+      hope: meta.hope === 'outras_ovelhas' || meta.hope === 'ungido' ? meta.hope : '',
+      isSpecialPioneer: Boolean(meta.isSpecialPioneer),
+      isFieldMissionary: Boolean(meta.isFieldMissionary),
+    };
+    try {
+      const existingSnap = await getDoc(ref);
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Record<string, unknown>)
+        : undefined;
+      const privatePayload: Record<string, unknown> = {
+        birthDate: cleanMeta.birthDate,
+        baptismDate: cleanMeta.baptismDate,
+        gender: cleanMeta.gender,
+        hope: cleanMeta.hope,
+        isSpecialPioneer: cleanMeta.isSpecialPioneer,
+        isFieldMissionary: cleanMeta.isFieldMissionary,
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof existingData?.phone === 'string') {
+        privatePayload.phone = existingData.phone.slice(0, 40);
+      }
+      if (typeof existingData?.notes === 'string') {
+        privatePayload.notes = existingData.notes.slice(0, 1000);
+      }
+      await setDoc(ref, privatePayload);
+      setParticipantS21Meta((prev) => ({ ...prev, [participantId]: cleanMeta }));
+      showToast('Dados do Cartão S-21 salvos com segurança.');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `participants/${participantId}/private/info`);
     }
@@ -1598,10 +1737,14 @@ function AppContent() {
       }
 
       if (typeof item.phoneSnapshot === 'string' && item.phoneSnapshot.trim()) {
-        batch.set(doc(db, 'participants', targetId, 'private', 'info'), {
-          phone: item.phoneSnapshot.trim().slice(0, 40),
-          updatedAt: serverTimestamp(),
-        });
+        batch.set(
+          doc(db, 'participants', targetId, 'private', 'info'),
+          {
+            phone: item.phoneSnapshot.trim().slice(0, 40),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
       }
 
       await batch.commit();
@@ -2592,7 +2735,7 @@ function AppContent() {
       return;
     }
     try {
-      await addDoc(collection(db, 'serviceReports'), {
+      const reportBody: Record<string, unknown> = {
         uid: firebaseUser ? firebaseUser.uid : 'link-direto',
         publisherName: safeName,
         month: payload.month.trim().slice(0, 20),
@@ -2603,7 +2746,11 @@ function AppContent() {
         observations: (payload.observations || '').trim().slice(0, 1000),
         status: payload.status === 'duplicado' ? 'duplicado' : 'unico',
         createdAt: serverTimestamp(),
-      });
+      };
+      if (payload.creditHours !== undefined && Number(payload.creditHours) > 0) {
+        reportBody.creditHours = Math.max(0, Math.min(500, Number(payload.creditHours) || 0));
+      }
+      await addDoc(collection(db, 'serviceReports'), reportBody);
       showToast('Relatório de serviço salvo.');
     } catch (err) {
       console.error('Erro ao salvar relatório:', err);
@@ -2633,6 +2780,9 @@ function AppContent() {
       if (patch.participated !== undefined) cleanPatch.participated = Boolean(patch.participated);
       if (patch.hours !== undefined) {
         cleanPatch.hours = Math.max(0, Math.min(500, Number(patch.hours) || 0));
+      }
+      if (patch.creditHours !== undefined) {
+        cleanPatch.creditHours = Math.max(0, Math.min(500, Number(patch.creditHours) || 0));
       }
       if (patch.bibleStudies !== undefined) {
         cleanPatch.bibleStudies = Math.max(0, Math.min(200, Number(patch.bibleStudies) || 0));
@@ -3221,7 +3371,11 @@ function AppContent() {
             participants={participants}
             trashedParticipants={trashedParticipants}
             participantPhones={participantPhones}
+            participantS21Meta={participantS21Meta}
             onLoadParticipantPhone={loadParticipantPhone}
+            onLoadParticipantS21Meta={loadParticipantS21Meta}
+            onLoadBatchParticipantS21Meta={loadBatchParticipantS21Meta}
+            onSaveParticipantS21Meta={saveParticipantS21Meta}
             reports={serviceReports}
             fieldGroups={fieldGroups}
             groupVisits={groupVisits}

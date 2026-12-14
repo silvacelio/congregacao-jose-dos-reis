@@ -12,6 +12,7 @@ export interface ServiceReport {
   month: string; // e.g. "2026-11"
   participated: boolean;
   hours: number;
+  creditHours?: number;
   bibleStudies: number;
   isAuxiliaryPioneer: boolean;
   observations: string;
@@ -138,7 +139,16 @@ export interface Participant {
   updatedAt?: unknown;
 }
 
-export interface ParticipantPrivateInfo {
+export interface ParticipantS21Metadata {
+  birthDate?: string;
+  baptismDate?: string;
+  gender?: '' | 'M' | 'F';
+  hope?: '' | 'outras_ovelhas' | 'ungido';
+  isSpecialPioneer?: boolean;
+  isFieldMissionary?: boolean;
+}
+
+export interface ParticipantPrivateInfo extends ParticipantS21Metadata {
   phone?: string;
   notes?: string;
   updatedAt?: unknown;

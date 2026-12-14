@@ -31,6 +31,7 @@ import {
   MeetingAttendance,
   Participant,
   ParticipantCategory,
+  ParticipantS21Metadata,
   PermanentDeleteCheckResult,
   ServiceReport,
   TrashedParticipant,
@@ -65,7 +66,16 @@ interface ServiceReportsTabProps {
   participants: Participant[];
   trashedParticipants?: TrashedParticipant[];
   participantPhones?: Record<string, string>;
+  participantS21Meta?: Record<string, ParticipantS21Metadata>;
   onLoadParticipantPhone?: (participantId: string) => Promise<string>;
+  onLoadParticipantS21Meta?: (participantId: string) => Promise<ParticipantS21Metadata>;
+  onLoadBatchParticipantS21Meta?: (
+    participantIds: string[]
+  ) => Promise<Record<string, ParticipantS21Metadata>>;
+  onSaveParticipantS21Meta?: (
+    participantId: string,
+    meta: ParticipantS21Metadata
+  ) => Promise<void>;
   reports: ServiceReport[];
   fieldGroups: FieldServiceGroup[];
   groupVisits?: GroupVisit[];
@@ -228,7 +238,11 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   participants,
   trashedParticipants = [],
   participantPhones = {},
+  participantS21Meta = {},
   onLoadParticipantPhone,
+  onLoadParticipantS21Meta,
+  onLoadBatchParticipantS21Meta,
+  onSaveParticipantS21Meta,
   reports,
   fieldGroups,
   groupVisits = [],
@@ -345,6 +359,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     month: string;
     participated: boolean;
     hours: number;
+    creditHours: number;
     bibleStudies: number;
     isAuxiliaryPioneer: boolean;
     observations: string;
@@ -1299,6 +1314,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       month: report.month,
       participated: Boolean(report.participated),
       hours: Number(report.hours) || 0,
+      creditHours: Number(report.creditHours) || 0,
       bibleStudies: Number(report.bibleStudies) || 0,
       isAuxiliaryPioneer: Boolean(report.isAuxiliaryPioneer),
       observations: report.observations || '',
@@ -1317,6 +1333,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         month: editingReport.month,
         participated: editingReport.participated,
         hours: Math.max(0, Math.min(500, Number(editingReport.hours) || 0)),
+        creditHours: Math.max(0, Math.min(500, Number(editingReport.creditHours) || 0)),
         bibleStudies: Math.max(0, Math.min(200, Number(editingReport.bibleStudies) || 0)),
         isAuxiliaryPioneer: editingReport.isAuxiliaryPioneer,
         observations: editingReport.observations.trim().slice(0, 1000),
@@ -1875,6 +1892,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               ? resolvedGroups.find((g) => g.groupNumber === gNum)?.name ||
                 resolveFieldGroupName(gNum)
               : 'Sem grupo definido';
+            const meta = entry.participantId
+              ? participantS21Meta[entry.participantId]
+              : undefined;
             return {
               key: entry.key,
               name: entry.name,
@@ -1884,10 +1904,15 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               isServantRole: entry.privilege === 'Servo Ministerial',
               groupName: gName,
               participantId: entry.participantId,
+              ...(meta ?? {}),
             };
           })}
           groups={resolvedGroups.map((g) => ({ groupNumber: g.groupNumber, name: g.name }))}
           reports={reports}
+          participantS21Meta={participantS21Meta}
+          onLoadS21Meta={onLoadParticipantS21Meta}
+          onLoadBatchS21Meta={onLoadBatchParticipantS21Meta}
+          onSaveS21Meta={onSaveParticipantS21Meta}
           onSaveReport={onSaveReport}
           onUpdateReport={onUpdateReport}
           onDeleteReport={onDeleteReport}
@@ -3724,7 +3749,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Horas
@@ -3737,6 +3762,23 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   onChange={(e) =>
                     setEditingReport((prev) =>
                       prev ? { ...prev, hours: Number(e.target.value) } : null
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Créd hs
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  value={editingReport.creditHours}
+                  onChange={(e) =>
+                    setEditingReport((prev) =>
+                      prev ? { ...prev, creditHours: Number(e.target.value) } : null
                     )
                   }
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white tabular-nums"
