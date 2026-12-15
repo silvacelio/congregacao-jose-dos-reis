@@ -70,7 +70,7 @@ export const MoveToTrashConfirmModal: React.FC<MoveToTrashConfirmModalProps> = (
                 id="move-to-trash-title"
                 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug"
               >
-                Deseja mover este publicador para a lixeira?
+                Deseja mover este publicador para Removidos?
               </h3>
             </div>
           </div>
@@ -97,7 +97,7 @@ export const MoveToTrashConfirmModal: React.FC<MoveToTrashConfirmModalProps> = (
             </p>
           )}
           <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-            O cadastro será retirado das listas ativas, de Quem Falta, do formulário de envio e dos grupos, permanecendo salvo na lixeira com todo o histórico preservado.
+            O cadastro será retirado das listas ativas, de Quem Falta, do formulário de envio e dos grupos, permanecendo salvo em Removidos com todo o histórico preservado.
           </p>
         </div>
 
@@ -149,7 +149,7 @@ export const MoveToTrashConfirmModal: React.FC<MoveToTrashConfirmModalProps> = (
             className="min-h-[44px] px-5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
           >
             <Trash2 className="w-4 h-4 shrink-0" />
-            <span>{submitting ? 'Movendo...' : 'Mover para Lixeira'}</span>
+            <span>{submitting ? 'Movendo...' : 'Mover para Removidos'}</span>
           </button>
         </div>
       </form>
@@ -275,7 +275,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Trash2 className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>Lixeira de Publicadores ({trashedParticipants.length})</span>
+            <span>Removidos ({trashedParticipants.length})</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Cadastros removidos temporariamente com sincronização em nuvem entre Administrador, Secretário e Coordenador.
@@ -288,7 +288,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
             className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
           >
             <X className="w-4 h-4" />
-            <span>Fechar Lixeira</span>
+            <span>Fechar Removidos</span>
           </button>
         )}
       </div>
@@ -297,7 +297,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
         <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
           <Lock className="w-4 h-4 text-slate-500 shrink-0" />
           <span>
-            Você pode consultar e <strong>Restaurar</strong> cadastros da lixeira. A exclusão permanente é exclusiva do Administrador.
+            Você pode consultar e <strong>Restaurar</strong> cadastros em Removidos. A exclusão permanente é exclusiva do Administrador.
           </span>
         </div>
       )}
@@ -308,7 +308,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Pesquisar por nome do publicador na lixeira..."
+          placeholder="Pesquisar por nome do publicador em Removidos..."
           className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
         />
       </div>
@@ -318,7 +318,7 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
           <Trash2 className="w-8 h-8 text-slate-400 mx-auto" />
           <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
             {trashedParticipants.length === 0
-              ? 'A lixeira de publicadores está vazia.'
+              ? 'A lista de removidos está vazia.'
               : 'Nenhum publicador encontrado na pesquisa.'}
           </p>
         </div>
@@ -548,7 +548,7 @@ export const PublisherTrashModal: React.FC<PublisherTrashModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Lixeira de Publicadores"
+      aria-label="Removidos"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
     >
       <div className="w-full sm:max-w-3xl max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">

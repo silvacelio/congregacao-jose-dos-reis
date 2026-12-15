@@ -2553,12 +2553,12 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowTrashModal(true)}
-                  title="Abrir Lixeira de Publicadores"
+                  title="Abrir Removidos"
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-900/40 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    Lixeira{trashedParticipants.length > 0 ? ` (${trashedParticipants.length})` : ''}
+                    Removidos{trashedParticipants.length > 0 ? ` (${trashedParticipants.length})` : ''}
                   </span>
                 </button>
               )}
@@ -3104,8 +3104,8 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                                     groupName: grp,
                                   });
                                 }}
-                                title={`Mover ${row.name} para a lixeira`}
-                                aria-label={`Mover ${row.name} para a lixeira`}
+                                title={`Mover ${row.name} para Removidos`}
+                                aria-label={`Mover ${row.name} para Removidos`}
                                 className="min-h-[34px] px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -3592,7 +3592,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                   className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Mover para Lixeira</span>
+                  <span>Mover para Removidos</span>
                 </button>
               ) : (
                 <span />

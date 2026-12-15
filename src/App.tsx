@@ -1701,7 +1701,7 @@ function AppContent() {
       }
 
       await batch.commit();
-      showToast(`${target.name} foi movido(a) para a lixeira.`);
+      showToast(`${target.name} foi movido(a) para Removidos.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `participantTrash/${participantId}`);
     }
@@ -1714,7 +1714,7 @@ function AppContent() {
       if (!item) {
         const snap = await getDoc(doc(db, 'participantTrash', trashId));
         if (!snap.exists()) {
-          showToast('Registro não encontrado na lixeira.');
+          showToast('Registro não encontrado em Removidos.');
           return;
         }
         item = { id: snap.id, ...(snap.data() as Omit<TrashedParticipant, 'id'>) };

@@ -635,7 +635,7 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                   >
                     <Trash2 className="w-4 h-4 shrink-0" />
                     <span>
-                      🗑️ Lixeira
+                      Removidos
                       {trashedParticipants.length > 0 ? ` (${trashedParticipants.length})` : ''}
                     </span>
                   </button>
