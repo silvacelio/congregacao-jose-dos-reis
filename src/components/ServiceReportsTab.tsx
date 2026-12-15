@@ -104,7 +104,8 @@ interface ServiceReportsTabProps {
   onDeleteParticipant?: (participantId: string, reason?: string) => Promise<void>;
   onRestoreParticipant?: (trashId: string) => Promise<void>;
   onPermanentDeleteParticipant?: (
-    item: TrashedParticipant
+    item: TrashedParticipant,
+    options?: { forceDelete?: boolean }
   ) => Promise<PermanentDeleteCheckResult>;
   onRenameRosterPerson?: (payload: {
     participantId?: string;

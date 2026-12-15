@@ -81,7 +81,6 @@ import {
   findCurrentWeekIndex,
   getInitialParticipantsSeed,
   getInitialWorkbookSeed,
-  LEGACY_REMOVED_PUBLISHERS,
   LEGACY_REPLACED_SEED_NAMES,
   OFFICIAL_ELDERS,
   OFFICIAL_MINISTERIAL_SERVANTS,
@@ -220,7 +219,6 @@ function AppContent() {
   const autoSyncedRef = useRef(false);
   const cleanedBibleReadingTitleRef = useRef(false);
   const migratedFieldGroupNamesRef = useRef(false);
-  const legacyRemovedSeededRef = useRef(false);
   const knownServiceReportIdsRef = useRef<Set<string>>(new Set());
   const serviceReportsLoadedRef = useRef(false);
 
@@ -1789,7 +1787,8 @@ function AppContent() {
   };
 
   const handlePermanentDeleteTrashedParticipant = async (
-    item: TrashedParticipant
+    item: TrashedParticipant,
+    options?: { forceDelete?: boolean }
   ): Promise<PermanentDeleteCheckResult> => {
     if (!firebaseUser || !isAdmin) {
       return {
@@ -1807,116 +1806,139 @@ function AppContent() {
     try {
       const targetId = item.originalParticipantId || item.id;
       const targetKey = canonicalPublisherKey(item.name);
-      const reasons: Array<{ label: string; detail: string }> = [];
+      const forceDelete = Boolean(options?.forceDelete);
 
-      // 1. Check Service Reports (in-memory + live server query for exact name)
-      const matchedReportIds = new Set<string>();
-      const matchedMonths = new Set<string>();
-      for (const r of serviceReports) {
-        if (
-          (targetKey && canonicalPublisherKey(r.publisherName) === targetKey) ||
-          r.publisherName.trim().toLowerCase() === item.name.trim().toLowerCase()
-        ) {
-          matchedReportIds.add(r.id);
-          if (r.month) matchedMonths.add(r.month);
+      if (!forceDelete) {
+        const reasons: Array<{ label: string; detail: string }> = [];
+
+        // 1. Check Service Reports (in-memory + live server query for exact name)
+        const matchedReportIds = new Set<string>();
+        const matchedMonths = new Set<string>();
+        for (const r of serviceReports) {
+          if (
+            (targetKey && canonicalPublisherKey(r.publisherName) === targetKey) ||
+            r.publisherName.trim().toLowerCase() === item.name.trim().toLowerCase()
+          ) {
+            matchedReportIds.add(r.id);
+            if (r.month) matchedMonths.add(r.month);
+          }
+        }
+        if (serviceReports.length >= 490) {
+          const extraSnap = await getDocs(
+            query(
+              collection(db, 'serviceReports'),
+              where('publisherName', '==', item.name.trim()),
+              limit(20)
+            )
+          );
+          extraSnap.docs.forEach((d) => {
+            matchedReportIds.add(d.id);
+            const m = d.data()?.month;
+            if (typeof m === 'string' && m) matchedMonths.add(m);
+          });
+        }
+        if (matchedReportIds.size > 0) {
+          const monthsPreview = Array.from(matchedMonths).sort().slice(-4).join(', ');
+          reasons.push({
+            label: 'Relatórios Mensais de Serviço',
+            detail: `${matchedReportIds.size} relatório(s) registrado(s)${
+              monthsPreview ? ` (meses: ${monthsPreview})` : ''
+            }.`,
+          });
+        }
+
+        // 2. Check Assignment History (by ID and name)
+        const matchedHistoryIds = new Set<string>();
+        for (const h of historyItems) {
+          if (
+            h.participantId === targetId ||
+            (targetKey && canonicalPublisherKey(h.participantName) === targetKey)
+          ) {
+            matchedHistoryIds.add(h.id);
+          }
+        }
+        if (matchedHistoryIds.size === 0 && historyItems.length === 0) {
+          const histSnap = await getDocs(
+            query(
+              collection(db, 'assignmentHistory'),
+              where('participantId', '==', targetId),
+              limit(10)
+            )
+          );
+          histSnap.docs.forEach((d) => matchedHistoryIds.add(d.id));
+        }
+        if (matchedHistoryIds.size > 0) {
+          reasons.push({
+            label: 'Histórico de Designações',
+            detail: `${matchedHistoryIds.size} designação(ões) registrada(s) no histórico da apostila.`,
+          });
+        }
+
+        // 3. Check Weekly Schedules referencing this ID or name
+        const matchedWeeks: string[] = [];
+        for (const s of schedules) {
+          const hasIdRef =
+            s.chairmanId === targetId ||
+            s.openingPrayerId === targetId ||
+            s.closingPrayerId === targetId ||
+            s.cbsConductorId === targetId ||
+            s.cbsReaderId === targetId ||
+            s.treasuresAssignments?.some((a) => a.participantId === targetId) ||
+            s.ministryAssignments?.some(
+              (a) => a.studentId === targetId || a.assistantId === targetId
+            ) ||
+            s.christianLifeAssignments?.some((a) => a.participantId === targetId);
+          if (hasIdRef) {
+            matchedWeeks.push(s.weekLabel || s.weekId);
+          }
+        }
+        if (matchedWeeks.length > 0) {
+          reasons.push({
+            label: 'Escalas Semanais',
+            detail: `Vinculado em ${matchedWeeks.length} escala(s): ${matchedWeeks
+              .slice(0, 3)
+              .join(', ')}.`,
+          });
+        }
+
+        // 4. Check linked user account
+        if (item.linkedUserId) {
+          reasons.push({
+            label: 'Conta de Usuário Vinculada',
+            detail: `Cadastro associado a uma conta autenticada (UID: ${item.linkedUserId.slice(
+              0,
+              10
+            )}...).`,
+          });
+        }
+
+        if (reasons.length > 0) {
+          return { blocked: true, deleted: false, reasons };
         }
       }
-      if (serviceReports.length >= 490) {
-        const extraSnap = await getDocs(
-          query(
-            collection(db, 'serviceReports'),
-            where('publisherName', '==', item.name.trim()),
-            limit(20)
-          )
+
+      if (targetKey) {
+        const groupUpdates = fieldGroups.filter((g) =>
+          (g.memberKeys || []).some((k) => canonicalPublisherKey(k) === targetKey)
         );
-        extraSnap.docs.forEach((d) => {
-          matchedReportIds.add(d.id);
-          const m = d.data()?.month;
-          if (typeof m === 'string' && m) matchedMonths.add(m);
-        });
-      }
-      if (matchedReportIds.size > 0) {
-        const monthsPreview = Array.from(matchedMonths).sort().slice(-4).join(', ');
-        reasons.push({
-          label: 'Relatórios Mensais de Serviço',
-          detail: `${matchedReportIds.size} relatório(s) registrado(s)${
-            monthsPreview ? ` (meses: ${monthsPreview})` : ''
-          }.`,
-        });
-      }
-
-      // 2. Check Assignment History (by ID and name)
-      const matchedHistoryIds = new Set<string>();
-      for (const h of historyItems) {
-        if (
-          h.participantId === targetId ||
-          (targetKey && canonicalPublisherKey(h.participantName) === targetKey)
-        ) {
-          matchedHistoryIds.add(h.id);
+        for (const grp of groupUpdates) {
+          await updateDoc(doc(db, 'fieldGroups', grp.groupId), {
+            memberKeys: (grp.memberKeys || [])
+              .filter((k) => canonicalPublisherKey(k) !== targetKey)
+              .slice(0, 60),
+            updatedBy: firebaseUser.uid,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
         }
-      }
-      if (matchedHistoryIds.size === 0 && historyItems.length === 0) {
-        const histSnap = await getDocs(
-          query(
-            collection(db, 'assignmentHistory'),
-            where('participantId', '==', targetId),
-            limit(10)
-          )
-        );
-        histSnap.docs.forEach((d) => matchedHistoryIds.add(d.id));
-      }
-      if (matchedHistoryIds.size > 0) {
-        reasons.push({
-          label: 'Histórico de Designações',
-          detail: `${matchedHistoryIds.size} designação(ões) registrada(s) no histórico da apostila.`,
-        });
-      }
-
-      // 3. Check Weekly Schedules referencing this ID or name
-      const matchedWeeks: string[] = [];
-      for (const s of schedules) {
-        const hasIdRef =
-          s.chairmanId === targetId ||
-          s.openingPrayerId === targetId ||
-          s.closingPrayerId === targetId ||
-          s.cbsConductorId === targetId ||
-          s.cbsReaderId === targetId ||
-          s.treasuresAssignments?.some((a) => a.participantId === targetId) ||
-          s.ministryAssignments?.some(
-            (a) => a.studentId === targetId || a.assistantId === targetId
-          ) ||
-          s.christianLifeAssignments?.some((a) => a.participantId === targetId);
-        if (hasIdRef) {
-          matchedWeeks.push(s.weekLabel || s.weekId);
-        }
-      }
-      if (matchedWeeks.length > 0) {
-        reasons.push({
-          label: 'Escalas Semanais',
-          detail: `Vinculado em ${matchedWeeks.length} escala(s): ${matchedWeeks
-            .slice(0, 3)
-            .join(', ')}.`,
-        });
-      }
-
-      // 4. Check linked user account
-      if (item.linkedUserId) {
-        reasons.push({
-          label: 'Conta de Usuário Vinculada',
-          detail: `Cadastro associado a uma conta autenticada (UID: ${item.linkedUserId.slice(
-            0,
-            10
-          )}...).`,
-        });
-      }
-
-      if (reasons.length > 0) {
-        return { blocked: true, deleted: false, reasons };
       }
 
       await deleteDoc(doc(db, 'participants', targetId, 'private', 'info')).catch(() => {});
       await deleteDoc(doc(db, 'participants', targetId, 'private', 'contact')).catch(() => {});
+      await deleteDoc(doc(db, 'participants', targetId)).catch(() => {});
       await deleteDoc(doc(db, 'participantTrash', item.id));
+      if (targetId && targetId !== item.id) {
+        await deleteDoc(doc(db, 'participantTrash', targetId)).catch(() => {});
+      }
       showToast(`${item.name} excluído(a) permanentemente.`);
       return { blocked: false, deleted: true, reasons: [] };
     } catch (err) {
@@ -2373,142 +2395,7 @@ function AppContent() {
     }
   };
 
-  // One-time non-destructive seeding of legacy removed names into Lixeira de Publicadores
-  useEffect(() => {
-    if (!authReady || !firebaseUser || !isElder || !participantsLoaded || !trashLoaded) return;
-    if (legacyRemovedSeededRef.current) return;
-
-    const LEGACY_REMOVED_SEED_KEY = 'jr_legacy_removed_v1';
-    let alreadySeeded = false;
-    try {
-      alreadySeeded = window.localStorage.getItem(LEGACY_REMOVED_SEED_KEY) === '1';
-    } catch {
-      alreadySeeded = false;
-    }
-    if (alreadySeeded) {
-      legacyRemovedSeededRef.current = true;
-      return;
-    }
-
-    legacyRemovedSeededRef.current = true;
-    void (async () => {
-      try {
-        const trashedKeySet = new Set(
-          trashedParticipants.map((t) => canonicalPublisherKey(t.name)).filter(Boolean)
-        );
-        const trashedIdSet = new Set(
-          trashedParticipants.flatMap((t) => [t.id, t.originalParticipantId].filter(Boolean))
-        );
-        const deleterName = (
-          profile?.displayName ||
-          firebaseUser.displayName ||
-          firebaseUser.email ||
-          'Ancião'
-        )
-          .trim()
-          .slice(0, 120);
-
-        const batch = writeBatch(db);
-        let ops = 0;
-
-        for (const entry of LEGACY_REMOVED_PUBLISHERS) {
-          const canonKey = canonicalPublisherKey(entry.name);
-          if (
-            (canonKey && trashedKeySet.has(canonKey)) ||
-            trashedIdSet.has(entry.trashId)
-          ) {
-            continue;
-          }
-
-          const activeMatch = participants.find(
-            (p) => canonicalPublisherKey(p.name) === canonKey
-          );
-          const targetId = activeMatch ? activeMatch.id : entry.trashId;
-          const trashRef = doc(db, 'participantTrash', targetId);
-          const existingSnap = await getDoc(trashRef);
-          if (existingSnap.exists()) {
-            if (activeMatch) {
-              batch.delete(doc(db, 'participants', activeMatch.id));
-              ops += 1;
-            }
-            continue;
-          }
-
-          const trashPayload: Record<string, unknown> = {
-            originalParticipantId: targetId,
-            name: (activeMatch?.name || entry.name).trim().slice(0, 120),
-            category: activeMatch?.category || 'estudante',
-            active: activeMatch ? Boolean(activeMatch.active) : false,
-            allowedParts:
-              activeMatch && Array.isArray(activeMatch.allowedParts)
-                ? activeMatch.allowedParts.slice(0, 12)
-                : ['leitura', 'ministerio'],
-            deleteReason: entry.deleteReason.slice(0, 300),
-            deletedBy: firebaseUser.uid,
-            deletedByName: deleterName || 'Ancião',
-            deletedAtIso: new Date().toISOString(),
-            deletedAt: serverTimestamp(),
-          };
-
-          if (activeMatch) {
-            if (typeof activeMatch.isRegularPioneer === 'boolean') {
-              trashPayload.isRegularPioneer = activeMatch.isRegularPioneer;
-            }
-            const matchedGroup = fieldGroups.find((g) =>
-              (g.memberKeys || []).some((k) => canonicalPublisherKey(k) === canonKey)
-            );
-            if (matchedGroup && matchedGroup.groupNumber >= 1 && matchedGroup.groupNumber <= 5) {
-              trashPayload.previousGroupNumber = matchedGroup.groupNumber;
-              trashPayload.previousGroupName = resolveFieldGroupName(
-                matchedGroup.groupNumber,
-                matchedGroup.name
-              ).slice(0, 80);
-              batch.update(doc(db, 'fieldGroups', matchedGroup.groupId), {
-                memberKeys: (matchedGroup.memberKeys || [])
-                  .filter((k) => canonicalPublisherKey(k) !== canonKey)
-                  .slice(0, 60),
-                updatedBy: firebaseUser.uid,
-                updatedAt: serverTimestamp(),
-              });
-              ops += 1;
-            }
-            const phoneSnap = participantPhones[activeMatch.id];
-            if (typeof phoneSnap === 'string' && phoneSnap.trim()) {
-              trashPayload.phoneSnapshot = phoneSnap.trim().slice(0, 40);
-            }
-            batch.delete(doc(db, 'participants', activeMatch.id));
-            ops += 1;
-          }
-
-          batch.set(trashRef, trashPayload);
-          ops += 1;
-          trashedKeySet.add(canonKey);
-        }
-
-        if (ops > 0) {
-          await batch.commit();
-        }
-        try {
-          window.localStorage.setItem(LEGACY_REMOVED_SEED_KEY, '1');
-        } catch {
-          // Ignore storage errors
-        }
-      } catch (err) {
-        console.error('Erro ao registrar lista de removidos:', err);
-      }
-    })();
-  }, [
-    authReady,
-    firebaseUser,
-    isElder,
-    participantsLoaded,
-    trashLoaded,
-    participants,
-    trashedParticipants,
-    fieldGroups,
-    participantPhones,
-    profile,
-  ]);
+  // Legacy removed names were already seeded into Firestore; active cleanup runs in handleSyncOfficialRoster.
 
   // Auto-populate and keep official congregation roster synced for Elders
   useEffect(() => {

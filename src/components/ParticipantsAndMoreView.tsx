@@ -91,7 +91,8 @@ interface ParticipantsAndMoreViewProps {
   onDeleteParticipant: (participantId: string, reason?: string) => Promise<void>;
   onRestoreParticipant?: (trashId: string) => Promise<void>;
   onPermanentDeleteParticipant?: (
-    item: TrashedParticipant
+    item: TrashedParticipant,
+    options?: { forceDelete?: boolean }
   ) => Promise<PermanentDeleteCheckResult>;
   onDeduplicateParticipants?: () => Promise<void>;
   onApproveRegistration: (
@@ -792,9 +793,9 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
                 await onRestoreParticipant(trashId);
               }
             }}
-            onPermanentDeleteParticipant={async (item) => {
+            onPermanentDeleteParticipant={async (item, options) => {
               if (onPermanentDeleteParticipant) {
-                return onPermanentDeleteParticipant(item);
+                return onPermanentDeleteParticipant(item, options);
               }
               return { blocked: true, deleted: false, reasons: [] };
             }}

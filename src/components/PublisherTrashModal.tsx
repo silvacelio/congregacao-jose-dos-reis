@@ -198,7 +198,8 @@ interface PublisherTrashPanelProps {
   isAdmin: boolean;
   onRestoreParticipant: (trashId: string) => Promise<void>;
   onPermanentDeleteParticipant: (
-    item: TrashedParticipant
+    item: TrashedParticipant,
+    options?: { forceDelete?: boolean }
   ) => Promise<PermanentDeleteCheckResult>;
   onClose?: () => void;
 }
@@ -248,13 +249,13 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
     }
   };
 
-  const handleConfirmPermanentDelete = async () => {
+  const handleConfirmPermanentDelete = async (forceDelete = false) => {
     if (!permTarget || !isAdmin) return;
     setDeletingPerm(true);
     setPermError(null);
     try {
-      const result = await onPermanentDeleteParticipant(permTarget);
-      if (result.blocked) {
+      const result = await onPermanentDeleteParticipant(permTarget, { forceDelete });
+      if (result.blocked && !forceDelete) {
         setBlockedResult(result);
       } else if (result.deleted) {
         setPermTarget(null);
@@ -417,17 +418,17 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
                       id="perm-delete-title"
                       className="text-lg font-bold text-slate-900 dark:text-white"
                     >
-                      Exclusão Definitiva Bloqueada
+                      Registros Históricos Vinculados
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Existem registros históricos vinculados a <strong>{permTarget.name}</strong>. Para preservar a integridade dos dados da congregação, o histórico não é apagado automaticamente.
+                      Existem registros antigos vinculados a <strong>{permTarget.name}</strong>. Você pode restaurar ou remover este cadastro de vez (os totais e relatórios antigos da congregação continuam preservados).
                     </p>
                   </div>
                 </div>
 
                 <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3.5 space-y-2">
                   <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                    Registros que precisam ser preservados ou tratados antes:
+                    Vínculos encontrados no histórico:
                   </p>
                   <ul className="space-y-1.5 text-xs text-amber-950 dark:text-amber-100">
                     {blockedResult.reasons.map((r, idx) => (
@@ -441,29 +442,47 @@ export const PublisherTrashPanel: React.FC<PublisherTrashPanelProps> = ({
                   </ul>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                {permError && (
+                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                    {permError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={deletingPerm}
+                    onClick={() => {
+                      setBlockedResult(null);
+                      setPermError(null);
+                      setPermTarget(null);
+                    }}
+                    className="min-h-[42px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer disabled:opacity-60"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingPerm}
                     onClick={async () => {
                       const target = permTarget;
                       setBlockedResult(null);
                       setPermTarget(null);
                       await handleRestore(target);
                     }}
-                    className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <ArchiveRestore className="w-4 h-4" />
                     <span>Restaurar Cadastro</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setBlockedResult(null);
-                      setPermTarget(null);
-                    }}
-                    className="min-h-[42px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                    disabled={deletingPerm}
+                    onClick={() => void handleConfirmPermanentDelete(true)}
+                    className="min-h-[42px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
-                    Fechar
+                    <Trash2 className="w-4 h-4" />
+                    <span>{deletingPerm ? 'Excluindo...' : 'Excluir Mesmo Assim'}</span>
                   </button>
                 </div>
               </>
