@@ -342,6 +342,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   );
   const [filterMonth, setFilterMonth] = useState<string>('todos');
   const [searchTerm, setSearchTerm] = useState('');
+  const [onlyDuplicatesFilter, setOnlyDuplicatesFilter] = useState(false);
 
   // 5 Groups & WhatsApp reminder controls
   const [includePendingNamesInMsg, setIncludePendingNamesInMsg] = useState<boolean>(true);
@@ -412,6 +413,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   const [savingReportEdit, setSavingReportEdit] = useState(false);
 
   const formCardRef = useRef<HTMLDivElement>(null);
+  const reviewCardRef = useRef<HTMLDivElement>(null);
   const hoursInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
 
@@ -571,6 +573,55 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
     [reports, reportCounts]
   );
 
+  const duplicateGroups = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { key: string; publisherName: string; month: string; monthShort: string; count: number }
+    >();
+    for (const r of reports) {
+      if (!isReportDuplicate(r)) continue;
+      const canon = canonicalPublisherKey(r.publisherName) || r.publisherName.trim().toLowerCase();
+      const mapKey = `${r.month}::${canon}`;
+      const existing = grouped.get(mapKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const fullLabel = MONTHS_LIST.find((m) => m.value === r.month)?.label ?? r.month;
+        const shortMonth = fullLabel.includes(' de ')
+          ? `${fullLabel.split(' de ')[0].slice(0, 3)}/${fullLabel.split(' de ')[1]}`
+          : r.month;
+        grouped.set(mapKey, {
+          key: mapKey,
+          publisherName: r.publisherName,
+          month: r.month,
+          monthShort: shortMonth,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(grouped.values()).sort(
+      (a, b) =>
+        b.month.localeCompare(a.month) ||
+        a.publisherName.localeCompare(b.publisherName, 'pt-BR', { sensitivity: 'base' })
+    );
+  }, [reports, reportCounts]);
+
+  const jumpToDuplicate = (target?: { publisherName: string; month: string }) => {
+    setActiveSection('relatorios');
+    setReviewTab('fila');
+    setOnlyDuplicatesFilter(true);
+    if (target) {
+      setFilterMonth(target.month);
+      setSearchTerm(target.publisherName);
+    } else {
+      setFilterMonth('todos');
+      setSearchTerm('');
+    }
+    setTimeout(() => {
+      reviewCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
   // Months that actually have reports stored in shared Firestore
   const activeMonthsSummary = useMemo(() => {
     const map = new Map<string, number>();
@@ -693,7 +744,6 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   }, [rosterRows, monthReports]);
 
   const filteredRosterRows = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
     return rosterRows.filter((row) => {
       if (statusFilter === 'recebidas' && !row.received) return false;
       if (statusFilter === 'pendentes' && row.received) return false;
@@ -721,14 +771,16 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   }, [rosterRows, statusFilter, privilegeFilter, groupFilter, searchTerm]);
 
   const filteredReports = useMemo(() => {
+    const activeOnlyDup = onlyDuplicatesFilter && duplicateCount > 0;
     return reports
       .filter((r) => {
         if (filterMonth !== 'todos' && r.month !== filterMonth) return false;
+        if (activeOnlyDup && !isReportDuplicate(r)) return false;
         if (searchTerm.trim() && !matchesRosterText(searchTerm, r.publisherName)) return false;
         return true;
       })
       .sort((a, b) => b.month.localeCompare(a.month));
-  }, [reports, filterMonth, searchTerm]);
+  }, [reports, filterMonth, searchTerm, onlyDuplicatesFilter, duplicateCount, reportCounts]);
 
   const trackingMonthLabel =
     MONTHS_LIST.find((m) => m.value === trackingMonth)?.label ?? trackingMonth;
@@ -1886,16 +1938,55 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 max-w-full">
             {isElder && duplicateCount > 0 && (
-              <div className="flex items-center gap-2 bg-amber-500/30 border border-amber-300/50 px-4 py-2.5 rounded-xl">
-                <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
-                <div className="text-xs leading-tight">
-                  <p className="font-bold text-amber-100">Atenção do Secretário</p>
-                  <p className="text-amber-50 tabular-nums">
-                    {duplicateCount} duplicidade(s) detectada(s)
-                  </p>
+              <div className="bg-amber-500/30 border border-amber-300/60 px-4 py-3 rounded-2xl space-y-2 max-w-md">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+                    <div className="text-xs leading-tight">
+                      <p className="font-bold text-amber-100">Atenção do Secretário</p>
+                      <p className="text-amber-50 tabular-nums">
+                        {duplicateCount} duplicidade(s) detectada(s)
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => jumpToDuplicate()}
+                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white/95 hover:bg-white text-amber-900 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    Ver todos
+                  </button>
                 </div>
+
+                {duplicateGroups.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {duplicateGroups.slice(0, 6).map((dup) => (
+                      <button
+                        key={dup.key}
+                        type="button"
+                        onClick={() => jumpToDuplicate(dup)}
+                        title={`Abrir relatórios duplicados de ${dup.publisherName} (${dup.monthShort})`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/35 hover:bg-amber-950/55 border border-amber-200/40 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                      >
+                        <span className="truncate max-w-[170px]">{dup.publisherName}</span>
+                        <span className="text-amber-200 tabular-nums shrink-0">
+                          {dup.monthShort} · {dup.count}x
+                        </span>
+                      </button>
+                    ))}
+                    {duplicateGroups.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => jumpToDuplicate()}
+                        className="inline-flex items-center px-2 py-1 rounded-lg bg-amber-950/35 hover:bg-amber-950/55 text-[11px] font-semibold text-amber-100 cursor-pointer"
+                      >
+                        +{duplicateGroups.length - 6} outro(s)
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2538,7 +2629,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         </div>
 
         {/* Review / Roster Tracking Column */}
-        <div className="lg:col-span-2 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm flex flex-col">
+        <div
+          ref={reviewCardRef}
+          className="lg:col-span-2 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm flex flex-col scroll-mt-20"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2 min-w-0">
               <UserCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -2552,7 +2646,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
                   <button
                     type="button"
-                    onClick={() => setReviewTab('acompanhamento')}
+                    onClick={() => {
+                      setOnlyDuplicatesFilter(false);
+                      setReviewTab('acompanhamento');
+                    }}
                     className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       reviewTab === 'acompanhamento'
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
@@ -2786,7 +2883,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label="Filtrar mês dos relatórios"
                   value={filterMonth}
@@ -2800,6 +2897,24 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
                     </option>
                   ))}
                 </select>
+                {isElder && (duplicateCount > 0 || onlyDuplicatesFilter) && (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyDuplicatesFilter((prev) => !prev)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      onlyDuplicatesFilter && duplicateCount > 0
+                        ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                        : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {onlyDuplicatesFilter && duplicateCount > 0
+                        ? `Duplicados (${duplicateCount}) · Mostrar Todos`
+                        : `Só Duplicados (${duplicateCount})`}
+                    </span>
+                  </button>
+                )}
               </div>
             )}
 
