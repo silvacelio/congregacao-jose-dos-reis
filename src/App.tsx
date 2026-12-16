@@ -2401,7 +2401,7 @@ function AppContent() {
   useEffect(() => {
     if (!authReady || !firebaseUser || !isElder || !participantsLoaded || !trashLoaded) return;
     if (autoSyncedRef.current) return;
-    const ROSTER_SYNC_KEY = 'jr_official_roster_v6';
+    const ROSTER_SYNC_KEY = 'jr_official_roster_v8';
     const normalize = (s: string) => s.trim().toLowerCase();
     const placeholderSet = new Set(PLACEHOLDER_SEED_NAMES.map(normalize));
     const hasPlaceholders = participants.some((p) => placeholderSet.has(normalize(p.name)));

@@ -853,6 +853,7 @@ export const OFFICIAL_PUBLISHERS: string[] = [
   'Rosane Moreira Gulinelli',
   'Rosimar Juliano Lopes',
   'Sandra Passos de Barros Barão',
+  'Silvana Barbosa Assis',
   'Simone Fernandes da Silva',
   'Solange Lopes Ribeiro',
   'Sônia Passos',
@@ -864,6 +865,7 @@ export const OFFICIAL_PUBLISHERS: string[] = [
   'Valmir Antunes Noblat',
   'Viviane dos Santos Salsa Alves',
   'Viviane Figueredo Bezerra Napoleão',
+  'Wania Maria Gomes',
   'Zilda Souza Silva',
 ];
 
@@ -936,9 +938,6 @@ export const LEGACY_REPLACED_SEED_NAMES = new Set<string>([
   'helena marques pantoja',
   'jose rogerio vieira',
   'raimundo barbosa de assis',
-  'silvana barbosa assis',
-  'silvana barbosa assi',
-  'wania maria gomes',
 ]);
 
 export function normalizePersonKey(name: string): string {
@@ -989,10 +988,12 @@ export const OFFICIAL_REPORT_ALIASES: Record<string, string> = {
   'nereusa goes de goes': 'nereuza goes de gois',
   'nereuza goes de goes': 'nereuza goes de gois',
   'nereusa goes': 'nereuza goes de gois',
+  'silvana assis': 'silvana barbosa assis',
   'silvana barbosa assi': 'silvana barbosa assis',
   'simone fernandes a silva': 'simone fernandes da silva',
   'sophia pantoja ribeiro': 'sophia pantoja mineiro',
   'valmir antune noblat': 'valmir antunes noblat',
+  'vania maria gomes': 'wania maria gomes',
   'viviane figueiredo bezerra napoleao': 'viviane figueredo bezerra napoleao',
   'jurema': 'jurema jussara batista alves',
   'jussara batista alves': 'jurema jussara batista alves',
