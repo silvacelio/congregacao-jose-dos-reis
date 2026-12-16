@@ -200,7 +200,20 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
     .filter((p) => {
       if (catFilter !== 'todos' && p.category !== catFilter) return false;
       if (searchTerm.trim()) {
-        return p.name.toLowerCase().includes(searchTerm.trim().toLowerCase());
+        const normalizeText = (v: string) =>
+          v
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const q = normalizeText(searchTerm);
+        const normName = normalizeText(p.name);
+        const tokens = q.split(' ').filter(Boolean);
+        return (
+          normName.includes(q) ||
+          (tokens.length > 1 && tokens.every((t) => normName.includes(t)))
+        );
       }
       return true;
     })

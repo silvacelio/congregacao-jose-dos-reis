@@ -206,7 +206,37 @@ function normalizeHeaderName(text: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+function matchesRosterText(
+  rawQuery: string,
+  ...candidates: Array<string | undefined>
+): boolean {
+  const q = normalizeHeaderName(rawQuery);
+  if (!q) return true;
+  const tokens = q.split(' ').filter(Boolean);
+  const canonicalQuery = normalizeHeaderName(canonicalPublisherKey(rawQuery));
+
+  return candidates.some((candidate) => {
+    if (!candidate) return false;
+    const norm = normalizeHeaderName(candidate);
+    if (!norm) return false;
+    if (norm.includes(q)) return true;
+    if (tokens.length > 1 && tokens.every((t) => norm.includes(t))) return true;
+    if (canonicalQuery && norm.includes(canonicalQuery)) return true;
+    const canonCandidate = normalizeHeaderName(canonicalPublisherKey(candidate));
+    if (
+      canonCandidate &&
+      (canonCandidate.includes(q) ||
+        (tokens.length > 1 && tokens.every((t) => canonCandidate.includes(t))) ||
+        (canonicalQuery && canonCandidate.includes(canonicalQuery)))
+    ) {
+      return true;
+    }
+    return false;
+  });
 }
 
 type RosterPrivilege = 'Ancião' | 'Servo Ministerial' | 'Pioneiro Regular' | 'Publicador';
@@ -507,9 +537,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   );
 
   const filteredRosterChoices = useMemo(() => {
-    const q = normalizeHeaderName(publisherName);
-    if (!q) return canonicalRoster;
-    return canonicalRoster.filter((entry) => normalizeHeaderName(entry.name).includes(q));
+    if (!publisherName.trim()) return canonicalRoster;
+    return canonicalRoster.filter((entry) =>
+      matchesRosterText(publisherName, entry.name, entry.key)
+    );
   }, [canonicalRoster, publisherName]);
 
   const existingDuplicate = useMemo(() => {
@@ -682,7 +713,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       }
       if (groupFilter === 'sem_grupo' && row.groupNumber !== null) return false;
       if (typeof groupFilter === 'number' && row.groupNumber !== groupFilter) return false;
-      if (q && !row.name.toLowerCase().includes(q) && !row.privilege.toLowerCase().includes(q)) {
+      if (searchTerm.trim() && !matchesRosterText(searchTerm, row.name, row.privilege)) {
         return false;
       }
       return true;
@@ -690,11 +721,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   }, [rosterRows, statusFilter, privilegeFilter, groupFilter, searchTerm]);
 
   const filteredReports = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
     return reports
       .filter((r) => {
         if (filterMonth !== 'todos' && r.month !== filterMonth) return false;
-        if (q && !r.publisherName.toLowerCase().includes(q)) return false;
+        if (searchTerm.trim() && !matchesRosterText(searchTerm, r.publisherName)) return false;
         return true;
       })
       .sort((a, b) => b.month.localeCompare(a.month));
@@ -1054,7 +1084,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       if (privModalFilter === 'anciao' && cat !== 'anciao') return false;
       if (privModalFilter === 'anciao_pioneiro' && !(cat === 'anciao' && isPion)) return false;
       if (privModalFilter === 'servo_ministerial' && cat !== 'servo_ministerial') return false;
-      if (q && !entry.name.toLowerCase().includes(q)) return false;
+      if (privModalSearch.trim() && !matchesRosterText(privModalSearch, entry.name, entry.key)) {
+        return false;
+      }
       return true;
     });
   }, [canonicalRoster, privilegeDrafts, privModalFilter, privModalSearch]);
@@ -1380,9 +1412,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const editReportRosterChoices = useMemo(() => {
     if (!editingReport) return [];
-    const q = normalizeHeaderName(editingReport.publisherName);
-    if (!q) return canonicalRoster;
-    return canonicalRoster.filter((entry) => normalizeHeaderName(entry.name).includes(q));
+    if (!editingReport.publisherName.trim()) return canonicalRoster;
+    return canonicalRoster.filter((entry) =>
+      matchesRosterText(editingReport.publisherName, entry.name, entry.key)
+    );
   }, [canonicalRoster, editingReport]);
 
   const exportCsv = () => {
@@ -1475,7 +1508,10 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
       const assigned = groupEditorDraftLookup.get(entry.key) ?? null;
       if (groupEditorFilter === 'sem_grupo' && assigned !== null) return false;
       if (typeof groupEditorFilter === 'number' && assigned !== groupEditorFilter) return false;
-      if (q && !entry.name.toLowerCase().includes(q) && !entry.privilege.toLowerCase().includes(q)) {
+      if (
+        groupEditorSearch.trim() &&
+        !matchesRosterText(groupEditorSearch, entry.name, entry.privilege)
+      ) {
         return false;
       }
       return true;
