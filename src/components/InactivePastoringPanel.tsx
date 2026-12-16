@@ -266,6 +266,9 @@ export const InactivePastoringPanel: React.FC<InactivePastoringPanelProps> = ({
 
       await onSaveRecord(payload);
       setDraft(createEmptyDraft());
+    } catch (err) {
+      console.error('Erro ao salvar registro de pastoreio:', err);
+      setFormError('Não foi possível salvar no servidor. Verifique sua conexão e tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -275,6 +278,7 @@ export const InactivePastoringPanel: React.FC<InactivePastoringPanelProps> = ({
     rec: InactivePastoringRecord,
     nextStatus: InactivePastoringStatus
   ) => {
+    setFormError(null);
     const payload: InactivePastoringSavePayload = {
       id: rec.id,
       personName: rec.personName,
@@ -286,17 +290,28 @@ export const InactivePastoringPanel: React.FC<InactivePastoringPanelProps> = ({
       notes: rec.notes,
     };
     if (rec.participantId) payload.participantId = rec.participantId;
-    await onSaveRecord(payload);
+    try {
+      await onSaveRecord(payload);
+    } catch (err) {
+      console.error('Erro ao atualizar status de pastoreio:', err);
+      setFormError('Não foi possível atualizar a situação no servidor. Tente novamente.');
+    }
   };
 
   const handleDeleteConfirmed = async (recordId: string) => {
     setDeletingId(recordId);
+    setFormError(null);
     try {
       await onDeleteRecord(recordId);
       setConfirmDeleteId(null);
       if (draft.id === recordId) {
         setDraft(createEmptyDraft());
       }
+    } catch (err) {
+      console.error('Erro ao excluir registro de pastoreio:', err);
+      setFormError(
+        'Não foi possível excluir este registro no servidor. Verifique se está conectado como ancião e tente novamente.'
+      );
     } finally {
       setDeletingId(null);
     }

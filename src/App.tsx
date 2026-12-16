@@ -312,6 +312,7 @@ function AppContent() {
         setFieldGroups([]);
         setGroupVisits([]);
         setMeetingAttendance([]);
+        setInactivePastoringRecords([]);
         setSpeakerAssignments([]);
         setAuthReady(true);
         return;
@@ -718,7 +719,10 @@ function AppContent() {
           limit(500)
         ),
         (snap) => {
-          const list = snap.docs.map((d) => d.data() as InactivePastoringRecord);
+          const list = snap.docs.map((d) => ({
+            ...(d.data() as InactivePastoringRecord),
+            id: d.id,
+          }));
           setInactivePastoringRecords(list);
         },
         (error) => handleFirestoreError(error, OperationType.LIST, 'inactivePastoring')
@@ -2905,11 +2909,15 @@ function AppContent() {
   };
 
   const handleDeleteInactivePastoring = async (recordId: string) => {
-    if (!firebaseUser || !isElder || !recordId) return;
+    if (!firebaseUser || !isElder || !recordId) {
+      showToast('Apenas anciãos autenticados podem excluir registros de pastoreio.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'inactivePastoring', recordId));
       showToast('Registro de acompanhamento removido.');
     } catch (err) {
+      showToast('Não foi possível excluir o registro no servidor. Tente novamente.');
       handleFirestoreError(err, OperationType.DELETE, `inactivePastoring/${recordId}`);
     }
   };
