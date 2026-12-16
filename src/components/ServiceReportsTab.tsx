@@ -1,10 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
   Check,
   CheckCircle2,
   ChevronDown,
+  ClipboardList,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
@@ -248,6 +250,7 @@ type StatusFilter = 'todos' | 'recebidas' | 'pendentes';
 type ReviewViewTab = 'acompanhamento' | 'fila';
 type ElderReportsSection =
   | 'relatorios'
+  | 'resumo_betel'
   | 'visitas'
   | 'cartoes_s21'
   | 'assistencia'
@@ -347,6 +350,9 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
   // 5 Groups & WhatsApp reminder controls
   const [includePendingNamesInMsg, setIncludePendingNamesInMsg] = useState<boolean>(true);
   const [copiedGroupNum, setCopiedGroupNum] = useState<number | 'all' | 'link' | null>(null);
+  const [copiedBetelSummary, setCopiedBetelSummary] = useState(false);
+  const [includePendingInBetelCopy, setIncludePendingInBetelCopy] = useState(true);
+  const requestedS21MetaIdsRef = useRef<Set<string>>(new Set());
   const [showGroupEditor, setShowGroupEditor] = useState(false);
   const [groupDrafts, setGroupDrafts] = useState<EditableGroupDraft[]>([]);
   const [groupEditorSearch, setGroupEditorSearch] = useState('');
@@ -784,6 +790,358 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const trackingMonthLabel =
     MONTHS_LIST.find((m) => m.value === trackingMonth)?.label ?? trackingMonth;
+
+  // Load S-21 metadata (special pioneers / field missionaries) for active roster
+  useEffect(() => {
+    if (!isElder || !onLoadBatchParticipantS21Meta) return;
+    if (activeSection !== 'resumo_betel' && activeSection !== 'relatorios') return;
+    const missingIds = canonicalRoster
+      .map((entry) => entry.participantId)
+      .filter((id): id is string => Boolean(id))
+      .filter(
+        (id) =>
+          !Object.prototype.hasOwnProperty.call(participantS21Meta, id) &&
+          !requestedS21MetaIdsRef.current.has(id)
+      );
+    if (missingIds.length === 0) return;
+    missingIds.forEach((id) => requestedS21MetaIdsRef.current.add(id));
+    void onLoadBatchParticipantS21Meta(missingIds).catch(() => {
+      // Non-blocking fallback
+    });
+  }, [isElder, activeSection, canonicalRoster, participantS21Meta, onLoadBatchParticipantS21Meta]);
+
+  const betelSummary = useMemo(() => {
+    const isSpecialOrMissionary = (row: (typeof rosterRows)[number]) => {
+      const meta = row.participantId ? participantS21Meta[row.participantId] : undefined;
+      return Boolean(meta?.isSpecialPioneer || meta?.isFieldMissionary);
+    };
+
+    const buildCategoryStats = (
+      id: 'publicadores' | 'auxiliares' | 'regulares' | 'especiais',
+      label: string,
+      subtitle: string,
+      baseCount: number,
+      receivedSlice: typeof rosterRows
+    ) => {
+      const receivedCount = receivedSlice.length;
+      const participatedCount = receivedSlice.filter(
+        (r) => r.latestReport?.participated === true
+      ).length;
+      const notParticipatedCount = receivedSlice.filter(
+        (r) => r.latestReport?.participated === false
+      ).length;
+      const hoursTotal = receivedSlice.reduce(
+        (acc, r) => acc + (Number(r.latestReport?.hours) || 0),
+        0
+      );
+      const creditHoursTotal = receivedSlice.reduce(
+        (acc, r) => acc + (Number(r.latestReport?.creditHours) || 0),
+        0
+      );
+      const studiesTotal = receivedSlice.reduce(
+        (acc, r) => acc + (Number(r.latestReport?.bibleStudies) || 0),
+        0
+      );
+      const avgHours =
+        participatedCount > 0
+          ? (hoursTotal / participatedCount).toLocaleString('pt-BR', {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            })
+          : '0,0';
+
+      return {
+        id,
+        label,
+        subtitle,
+        baseCount,
+        receivedCount,
+        participatedCount,
+        notParticipatedCount,
+        hoursTotal,
+        creditHoursTotal,
+        studiesTotal,
+        avgHours,
+      };
+    };
+
+    const specialBase = rosterRows.filter((r) => isSpecialOrMissionary(r));
+    const regularBase = rosterRows.filter((r) => !isSpecialOrMissionary(r) && r.isRegularPioneer);
+
+    const receivedRows = rosterRows.filter((r) => r.received);
+    const specialReceived = receivedRows.filter((r) => isSpecialOrMissionary(r));
+    const regularReceived = receivedRows.filter(
+      (r) => !isSpecialOrMissionary(r) && r.isRegularPioneer
+    );
+    const auxReceived = receivedRows.filter(
+      (r) =>
+        !isSpecialOrMissionary(r) &&
+        !r.isRegularPioneer &&
+        Boolean(r.latestReport?.isAuxiliaryPioneer)
+    );
+    const publisherReceived = receivedRows.filter(
+      (r) =>
+        !isSpecialOrMissionary(r) &&
+        !r.isRegularPioneer &&
+        !r.latestReport?.isAuxiliaryPioneer
+    );
+
+    const publisherBaseCount = Math.max(
+      0,
+      rosterRows.length - specialBase.length - regularBase.length - auxReceived.length
+    );
+
+    const categories = [
+      buildCategoryStats(
+        'publicadores',
+        'Publicadores',
+        'Publicadores batizados e não batizados (não pioneiros)',
+        publisherBaseCount,
+        publisherReceived
+      ),
+      buildCategoryStats(
+        'auxiliares',
+        'Pioneiros Auxiliares',
+        'Publicadores que atuaram como pioneiros auxiliares no mês',
+        auxReceived.length,
+        auxReceived
+      ),
+      buildCategoryStats(
+        'regulares',
+        'Pioneiros Regulares',
+        'Inclui anciãos e servos que são pioneiros regulares',
+        regularBase.length,
+        regularReceived
+      ),
+      buildCategoryStats(
+        'especiais',
+        'Pioneiros Especiais / Missionários',
+        'Definidos na ficha S-21 do publicador',
+        specialBase.length,
+        specialReceived
+      ),
+    ];
+
+    const totals = buildCategoryStats(
+      'publicadores',
+      'Total Geral',
+      'Soma consolidada dos relatórios recebidos',
+      rosterRows.length,
+      receivedRows
+    );
+
+    const pendingRows = rosterRows.filter((r) => !r.received).map((r) => ({
+      key: r.key,
+      name: r.name,
+      privilege: r.privilege,
+      isRegularPioneer: r.isRegularPioneer,
+      groupNumber: r.groupNumber,
+      groupName: r.groupNumber
+        ? resolvedGroups.find((g) => g.groupNumber === r.groupNumber)?.name ||
+          resolveFieldGroupName(r.groupNumber)
+        : 'Sem grupo',
+    }));
+
+    const monthDuplicates = duplicateGroups.filter((d) => d.month === trackingMonth);
+    const attendanceRec = meetingAttendance.find((m) => m.monthKey === trackingMonth) || null;
+    const attendanceSummary = attendanceRec
+      ? {
+          midweekMeetings: Number(attendanceRec.midweekMeetings) || 0,
+          midweekTotal: Number(attendanceRec.midweekTotal) || 0,
+          midweekAvg:
+            (Number(attendanceRec.midweekMeetings) || 0) > 0
+              ? String(
+                  Math.round(
+                    (Number(attendanceRec.midweekTotal) || 0) /
+                      (Number(attendanceRec.midweekMeetings) || 1)
+                  )
+                )
+              : '—',
+          weekendMeetings: Number(attendanceRec.weekendMeetings) || 0,
+          weekendTotal: Number(attendanceRec.weekendTotal) || 0,
+          weekendAvg:
+            (Number(attendanceRec.weekendMeetings) || 0) > 0
+              ? String(
+                  Math.round(
+                    (Number(attendanceRec.weekendTotal) || 0) /
+                      (Number(attendanceRec.weekendMeetings) || 1)
+                  )
+                )
+              : '—',
+        }
+      : null;
+
+    return {
+      categories,
+      totals,
+      pendingRows,
+      monthDuplicates,
+      unmatchedCount: unmatchedMonthReports.length,
+      unmatchedReports: unmatchedMonthReports,
+      attendanceSummary,
+      hasCreditHours: totals.creditHoursTotal > 0,
+      hasSpecialOrMissionary:
+        categories[3].baseCount > 0 || categories[3].receivedCount > 0,
+    };
+  }, [
+    rosterRows,
+    participantS21Meta,
+    resolvedGroups,
+    duplicateGroups,
+    trackingMonth,
+    unmatchedMonthReports,
+    meetingAttendance,
+  ]);
+
+  const buildBetelSummaryText = () => {
+    const lines: string[] = [
+      `*CONGREGAÇÃO JOSÉ DOS REIS — Nº 32078*`,
+      `*Resumo Mensal de Serviço de Campo (Betel / S-1) — ${trackingMonthLabel} (${trackingMonth})*`,
+      ``,
+      `*Panorama de Entregas:*`,
+      `• Publicadores ativos na lista: ${betelSummary.totals.baseCount}`,
+      `• Relatórios recebidos: ${betelSummary.totals.receivedCount} (${betelSummary.totals.participatedCount} participaram · ${betelSummary.totals.notParticipatedCount} não participaram)`,
+      `• Pendentes (ainda não enviaram): ${betelSummary.pendingRows.length}`,
+      ``,
+      `*Consolidação por Categoria:*`,
+    ];
+
+    betelSummary.categories.forEach((cat) => {
+      if (cat.id === 'especiais' && !betelSummary.hasSpecialOrMissionary) return;
+      const creditPart =
+        cat.creditHoursTotal > 0 ? ` · ${cat.creditHoursTotal} h crédito` : '';
+      lines.push(
+        `• *${cat.label}:* ${cat.receivedCount} relatório(s) (${cat.participatedCount} part.) · ${cat.hoursTotal} h${creditPart} · ${cat.studiesTotal} estudo(s)`
+      );
+    });
+
+    const totalCreditPart =
+      betelSummary.totals.creditHoursTotal > 0
+        ? ` · ${betelSummary.totals.creditHoursTotal} h crédito`
+        : '';
+    lines.push(
+      `• *TOTAL GERAL:* ${betelSummary.totals.receivedCount} relatório(s) · ${betelSummary.totals.hoursTotal} h${totalCreditPart} · ${betelSummary.totals.studiesTotal} estudo(s)`
+    );
+
+    lines.push('', '*Assistência às Reuniões (S-88):*');
+    if (betelSummary.attendanceSummary) {
+      const att = betelSummary.attendanceSummary;
+      lines.push(
+        `• Meio de Semana: ${att.midweekMeetings} reunião(ões) · Total ${att.midweekTotal} · Média ${att.midweekAvg}`,
+        `• Fim de Semana: ${att.weekendMeetings} reunião(ões) · Total ${att.weekendTotal} · Média ${att.weekendAvg}`
+      );
+    } else {
+      lines.push('• Assistência ainda não registrada para este mês.');
+    }
+
+    if (betelSummary.monthDuplicates.length > 0 || betelSummary.unmatchedCount > 0) {
+      lines.push('', '*Observações de Conferência:*');
+      if (betelSummary.monthDuplicates.length > 0) {
+        lines.push(
+          `• Atenção: ${betelSummary.monthDuplicates.length} duplicidade(s) detectada(s) neste mês.`
+        );
+      }
+      if (betelSummary.unmatchedCount > 0) {
+        lines.push(
+          `• Atenção: ${betelSummary.unmatchedCount} relatório(s) fora da lista oficial neste mês.`
+        );
+      }
+    }
+
+    if (includePendingInBetelCopy && betelSummary.pendingRows.length > 0) {
+      lines.push(
+        '',
+        `*Ainda não enviaram (${betelSummary.pendingRows.length}):*`,
+        ...betelSummary.pendingRows.map((p) => `• ${p.name} (${p.groupName})`)
+      );
+    }
+
+    return lines.join('\n');
+  };
+
+  const handleCopyBetelSummary = async () => {
+    const text = buildBetelSummaryText();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedBetelSummary(true);
+      setTimeout(() => setCopiedBetelSummary(false), 2600);
+    } catch {
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.location.assign(waUrl);
+    }
+  };
+
+  const buildMonthlyExcelParams = (rowsToExport: typeof rosterRows) => {
+    const groupTotals = resolvedGroups.map((g) => {
+      const membersInGroup = rosterRows.filter((r) => r.groupNumber === g.groupNumber);
+      const receivedMembers = membersInGroup.filter((r) => r.received);
+      return {
+        groupNumber: g.groupNumber,
+        name: g.name,
+        overseerName: g.overseerName,
+        total: membersInGroup.length,
+        receivedCount: receivedMembers.length,
+        pendingCount: Math.max(0, membersInGroup.length - receivedMembers.length),
+        hours: receivedMembers.reduce(
+          (acc, r) => acc + (Number(r.latestReport?.hours) || 0),
+          0
+        ),
+        studies: receivedMembers.reduce(
+          (acc, r) => acc + (Number(r.latestReport?.bibleStudies) || 0),
+          0
+        ),
+      };
+    });
+
+    return {
+      monthCode: trackingMonth,
+      monthLabel: trackingMonthLabel,
+      rows: rowsToExport.map((row) => {
+        const meta = row.participantId ? participantS21Meta[row.participantId] : undefined;
+        return {
+          index: row.index,
+          groupName: row.groupNumber
+            ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name ||
+              resolveFieldGroupName(row.groupNumber)
+            : 'Sem grupo',
+          name: row.name,
+          privilegeLabel:
+            row.isElder && row.isRegularPioneer
+              ? 'Ancião · Pioneiro Regular'
+              : row.privilege === 'Servo Ministerial' && row.isRegularPioneer
+              ? 'Servo Ministerial · Pioneiro Regular'
+              : row.privilege,
+          isRegularPioneer: row.isRegularPioneer,
+          isSpecialPioneer: Boolean(meta?.isSpecialPioneer),
+          isFieldMissionary: Boolean(meta?.isFieldMissionary),
+          received: row.received,
+          hasDuplicate: row.hasDuplicate,
+          secretaryReceived: Boolean(row.latestReport?.secretaryReceived),
+          participated: row.latestReport ? row.latestReport.participated : null,
+          hours: row.latestReport && row.latestReport.hours > 0 ? row.latestReport.hours : 0,
+          creditHours:
+            row.latestReport && (Number(row.latestReport.creditHours) || 0) > 0
+              ? Number(row.latestReport.creditHours)
+              : 0,
+          bibleStudies:
+            row.latestReport && row.latestReport.bibleStudies > 0
+              ? row.latestReport.bibleStudies
+              : 0,
+          isAuxiliaryPioneer: Boolean(row.latestReport?.isAuxiliaryPioneer),
+          observations: row.latestReport?.observations || '',
+        };
+      }),
+      groupSummaries: groupTotals,
+      attendanceSummary: betelSummary.attendanceSummary ?? undefined,
+      pendingNames: betelSummary.pendingRows.map((p) => p.name),
+      duplicateCount: betelSummary.monthDuplicates.length,
+      unmatchedCount: betelSummary.unmatchedCount,
+    };
+  };
+
+  const handleExportBetelExcel = () => {
+    exportMonthlyReportsToExcel(buildMonthlyExcelParams(rosterRows));
+  };
 
   const unconfirmedMonthReports = useMemo(
     () => monthReports.filter((r) => !r.secretaryReceived),
@@ -1472,58 +1830,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
 
   const exportCsv = () => {
     if (isElder && effectiveReviewTab === 'acompanhamento') {
-      const groupTotals = resolvedGroups.map((g) => {
-        const membersInGroup = rosterRows.filter((r) => r.groupNumber === g.groupNumber);
-        const receivedMembers = membersInGroup.filter((r) => r.received);
-        return {
-          groupNumber: g.groupNumber,
-          name: g.name,
-          overseerName: g.overseerName,
-          total: membersInGroup.length,
-          receivedCount: receivedMembers.length,
-          pendingCount: Math.max(0, membersInGroup.length - receivedMembers.length),
-          hours: receivedMembers.reduce(
-            (acc, r) => acc + (Number(r.latestReport?.hours) || 0),
-            0
-          ),
-          studies: receivedMembers.reduce(
-            (acc, r) => acc + (Number(r.latestReport?.bibleStudies) || 0),
-            0
-          ),
-        };
-      });
-
-      exportMonthlyReportsToExcel({
-        monthCode: trackingMonth,
-        monthLabel: trackingMonthLabel,
-        rows: filteredRosterRows.map((row) => ({
-          index: row.index,
-          groupName: row.groupNumber
-            ? resolvedGroups.find((g) => g.groupNumber === row.groupNumber)?.name ||
-              resolveFieldGroupName(row.groupNumber)
-            : 'Sem grupo',
-          name: row.name,
-          privilegeLabel:
-            row.isElder && row.isRegularPioneer
-              ? 'Ancião · Pioneiro Regular'
-              : row.privilege === 'Servo Ministerial' && row.isRegularPioneer
-              ? 'Servo Ministerial · Pioneiro Regular'
-              : row.privilege,
-          isRegularPioneer: row.isRegularPioneer,
-          received: row.received,
-          hasDuplicate: row.hasDuplicate,
-          secretaryReceived: Boolean(row.latestReport?.secretaryReceived),
-          participated: row.latestReport ? row.latestReport.participated : null,
-          hours: row.latestReport && row.latestReport.hours > 0 ? row.latestReport.hours : 0,
-          bibleStudies:
-            row.latestReport && row.latestReport.bibleStudies > 0
-              ? row.latestReport.bibleStudies
-              : 0,
-          isAuxiliaryPioneer: Boolean(row.latestReport?.isAuxiliaryPioneer),
-          observations: row.latestReport?.observations || '',
-        })),
-        groupSummaries: groupTotals,
-      });
+      exportMonthlyReportsToExcel(buildMonthlyExcelParams(filteredRosterRows));
       return;
     }
 
@@ -1998,6 +2305,7 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             {(
               [
                 { id: 'relatorios', label: 'Relatórios & 5 Grupos' },
+                { id: 'resumo_betel', label: 'Resumo Betel (S-1)' },
                 { id: 'visitas', label: 'Visitas aos Grupos' },
                 { id: 'cartoes_s21', label: 'Cartões S-21' },
                 { id: 'assistencia', label: 'Assistência (S-88)' },
@@ -2033,7 +2341,418 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
         )}
       </div>
 
-      {isElder && activeSection === 'cartoes_s21' ? (
+      {isElder && activeSection === 'resumo_betel' ? (
+        <div className="space-y-5">
+          {/* Header & Controls for Monthly S-1 / Betel Summary */}
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ClipboardList className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Resumo Automático Mensal (Betel / S-1)</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
+                  Consolidação automática separada por categoria, horas, horas de crédito, estudos bíblicos e pendências de {trackingMonthLabel}.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <label
+                  htmlFor="betel-month-select"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap"
+                >
+                  Mês de referência:
+                </label>
+                <select
+                  id="betel-month-select"
+                  value={trackingMonth}
+                  onChange={(e) => {
+                    setTrackingMonth(e.target.value);
+                    setSelectedMonth(e.target.value);
+                  }}
+                  className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  {MONTHS_LIST.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyBetelSummary()}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {copiedBetelSummary ? (
+                    <>
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Resumo Copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 shrink-0" />
+                      <span>Copiar Resumo (Betel)</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportBetelExcel}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0e6ba8] hover:bg-[#0b5687] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span>Exportar Excel Consolidado (.xlsx)</span>
+                </button>
+              </div>
+            </div>
+
+            {activeMonthsSummary.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Meses com envios:
+                </span>
+                {activeMonthsSummary.map((item) => (
+                  <button
+                    key={item.month}
+                    type="button"
+                    onClick={() => {
+                      setTrackingMonth(item.month);
+                      setSelectedMonth(item.month);
+                    }}
+                    className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                      trackingMonth === item.month
+                        ? 'bg-[#0e6ba8] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {item.label} ({item.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {(betelSummary.monthDuplicates.length > 0 || betelSummary.unmatchedCount > 0) && (
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-950 dark:text-amber-100">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    {betelSummary.monthDuplicates.length > 0 && (
+                      <p>
+                        <strong>Duplicidades em {trackingMonthLabel}:</strong>{' '}
+                        {betelSummary.monthDuplicates
+                          .map((d) => `${d.publisherName} (${d.count}x)`)
+                          .join(', ')}
+                        . O cálculo acima considera apenas 1 envio por publicador, mas vale conferir em Lançados.
+                      </p>
+                    )}
+                    {betelSummary.unmatchedCount > 0 && (
+                      <p>
+                        <strong>{betelSummary.unmatchedCount} relatório(s) fora da lista oficial:</strong>{' '}
+                        enviados com nome não vinculado ao cadastro ativo deste mês.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSection('relatorios');
+                    setReviewTab('fila');
+                    setFilterMonth(trackingMonth);
+                    setOnlyDuplicatesFilter(betelSummary.monthDuplicates.length > 0);
+                    setSearchTerm('');
+                  }}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Conferir em Lançados
+                </button>
+              </div>
+            )}
+
+            {/* Overview KPI Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-4">
+                <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  Relatórios Recebidos
+                </p>
+                <p className="mt-1 text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {betelSummary.totals.receivedCount}/{betelSummary.totals.baseCount}
+                </p>
+                <p className="mt-0.5 text-xs text-emerald-900/80 dark:text-emerald-200/80 tabular-nums">
+                  {betelSummary.totals.participatedCount} participaram · {betelSummary.totals.notParticipatedCount} não
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 p-4">
+                <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                  Ainda Não Enviaram
+                </p>
+                <p className="mt-1 text-2xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                  {betelSummary.pendingRows.length}
+                </p>
+                <p className="mt-0.5 text-xs text-amber-900/80 dark:text-amber-200/80">
+                  {betelSummary.pendingRows.length === 0
+                    ? '100% entregue neste mês'
+                    : 'listados abaixo para cobrança'}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900 p-4">
+                <p className="text-xs font-medium text-sky-900 dark:text-sky-300">
+                  Total de Horas
+                </p>
+                <p className="mt-1 text-2xl font-bold text-[#0e6ba8] dark:text-[#58b4ec] tabular-nums">
+                  {betelSummary.totals.hoursTotal}
+                </p>
+                <p className="mt-0.5 text-xs text-sky-900/80 dark:text-sky-200/80 tabular-nums">
+                  {betelSummary.hasCreditHours
+                    ? `+ ${betelSummary.totals.creditHoursTotal} h de crédito`
+                    : `Média ${betelSummary.totals.avgHours} h / part.`}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Estudos Bíblicos
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                  {betelSummary.totals.studiesTotal}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 truncate">
+                  {trackingMonthLabel}
+                </p>
+              </div>
+            </div>
+
+            {/* Category Breakdown Table (Betel / S-1) */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                    <th className="py-3 px-4 font-semibold">Categoria (S-1)</th>
+                    <th className="py-3 px-3 font-semibold text-right">Cadastrados</th>
+                    <th className="py-3 px-3 font-semibold text-right">Recebidos</th>
+                    <th className="py-3 px-3 font-semibold text-right">Participaram</th>
+                    <th className="py-3 px-3 font-semibold text-right">Não Part.</th>
+                    <th className="py-3 px-3 font-semibold text-right">Horas</th>
+                    {betelSummary.hasCreditHours && (
+                      <th className="py-3 px-3 font-semibold text-right">Crédito</th>
+                    )}
+                    <th className="py-3 px-3 font-semibold text-right">Estudos</th>
+                    <th className="py-3 px-4 font-semibold text-right">Média (h)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {betelSummary.categories.map((cat) => (
+                    <tr
+                      key={cat.id}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="py-3 px-4">
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          {cat.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {cat.subtitle}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums text-slate-700 dark:text-slate-200">
+                        {cat.baseCount}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
+                        {cat.receivedCount}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums text-slate-800 dark:text-slate-100">
+                        {cat.participatedCount}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                        {cat.notParticipatedCount}
+                      </td>
+                      <td className="py-3 px-3 text-right tabular-nums font-semibold text-slate-900 dark:text-white">
+                        {cat.hoursTotal}
+                      </td>
+                      {betelSummary.hasCreditHours && (
+                        <td className="py-3 px-3 text-right tabular-nums text-slate-700 dark:text-slate-200">
+                          {cat.creditHoursTotal}
+                        </td>
+                      )}
+                      <td className="py-3 px-3 text-right tabular-nums font-semibold text-slate-900 dark:text-white">
+                        {cat.studiesTotal}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                        {cat.avgHours}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-emerald-50/90 dark:bg-emerald-950/40 border-t-2 border-emerald-200 dark:border-emerald-800 font-bold text-slate-900 dark:text-white">
+                    <td className="py-3 px-4">TOTAL GERAL DA CONGREGAÇÃO</td>
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      {betelSummary.totals.baseCount}
+                    </td>
+                    <td className="py-3 px-3 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {betelSummary.totals.receivedCount}
+                    </td>
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      {betelSummary.totals.participatedCount}
+                    </td>
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      {betelSummary.totals.notParticipatedCount}
+                    </td>
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      {betelSummary.totals.hoursTotal}
+                    </td>
+                    {betelSummary.hasCreditHours && (
+                      <td className="py-3 px-3 text-right tabular-nums">
+                        {betelSummary.totals.creditHoursTotal}
+                      </td>
+                    )}
+                    <td className="py-3 px-3 text-right tabular-nums">
+                      {betelSummary.totals.studiesTotal}
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums">
+                      {betelSummary.totals.avgHours}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includePendingInBetelCopy}
+                  onChange={(e) => setIncludePendingInBetelCopy(e.target.checked)}
+                  className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Incluir lista de quem ainda não enviou ao copiar o resumo</span>
+              </label>
+
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Pioneiros Especiais/Missionários são identificados automaticamente pelos Cartões S-21.
+              </p>
+            </div>
+          </section>
+
+          {/* Bottom Grid: S-88 Meeting Attendance + Pending Publishers */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <section className="lg:col-span-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Assistência às Reuniões (S-88)</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('assistencia')}
+                  className="min-h-[32px] px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                >
+                  Editar S-88
+                </button>
+              </div>
+
+              {betelSummary.attendanceSummary ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5">
+                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Meio de Semana
+                    </p>
+                    <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      Média: {betelSummary.attendanceSummary.midweekAvg}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      {betelSummary.attendanceSummary.midweekMeetings} reunião(ões) · Total{' '}
+                      {betelSummary.attendanceSummary.midweekTotal}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5">
+                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Fim de Semana
+                    </p>
+                    <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      Média: {betelSummary.attendanceSummary.weekendAvg}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      {betelSummary.attendanceSummary.weekendMeetings} reunião(ões) · Total{' '}
+                      {betelSummary.attendanceSummary.weekendTotal}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-300 dark:border-slate-700 p-4 text-xs text-slate-600 dark:text-slate-300">
+                  Nenhuma assistência lançada para <strong>{trackingMonthLabel}</strong> ainda. Clique em <strong>Editar S-88</strong> para registrar as reuniões do mês.
+                </div>
+              )}
+            </section>
+
+            <section className="lg:col-span-7 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    Quem ainda não enviou ({betelSummary.pendingRows.length})
+                  </span>
+                </h3>
+
+                {betelSummary.pendingRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection('relatorios');
+                      setReviewTab('acompanhamento');
+                      setStatusFilter('pendentes');
+                    }}
+                    className="min-h-[32px] px-3 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 text-xs font-semibold text-amber-800 dark:text-amber-200 cursor-pointer"
+                  >
+                    Ver Pendentes na Lista
+                  </button>
+                )}
+              </div>
+
+              {betelSummary.pendingRows.length === 0 ? (
+                <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-4 text-xs sm:text-sm text-emerald-900 dark:text-emerald-100 flex items-center gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    Todos os <strong>{betelSummary.totals.baseCount}</strong> publicadores ativos já entregaram o relatório de <strong>{trackingMonthLabel}</strong>!
+                  </span>
+                </div>
+              ) : (
+                <div className="max-h-72 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {betelSummary.pendingRows.map((p) => (
+                    <div
+                      key={p.key}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                          {p.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {p.groupName} · {p.isRegularPioneer ? 'Pioneiro Regular' : p.privilege}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSection('relatorios');
+                          setTimeout(() => handleQuickRegister(p.name), 50);
+                        }}
+                        className="min-h-[28px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 cursor-pointer"
+                      >
+                        Lançar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      ) : isElder && activeSection === 'cartoes_s21' ? (
         <CartoesS21Panel
           roster={canonicalRoster.map((entry) => {
             const gNum = publisherGroupMap.get(entry.key);
@@ -2404,34 +3123,45 @@ export const ServiceReportsTab: React.FC<ServiceReportsTabProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-700 dark:text-slate-300 tabular-nums">
-            <span>
-              <strong className="text-slate-900 dark:text-white">Publicadores:</strong>{' '}
-              {stats.nonRegularRosterCount}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <strong className="text-slate-900 dark:text-white">Pioneiros auxiliares:</strong>{' '}
-              {stats.auxPioneerCount}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <strong className="text-slate-900 dark:text-white">Pioneiros regulares:</strong>{' '}
-              {stats.regularPioneerRosterCount}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <strong className="text-slate-900 dark:text-white">Horas:</strong> {stats.totalHours}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              <strong className="text-slate-900 dark:text-white">Estudos:</strong>{' '}
-              {stats.totalStudies}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="text-slate-500 dark:text-slate-400">
-              {stats.monthEntriesCount} registro(s) lançado(s) no mês
-            </span>
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs text-slate-700 dark:text-slate-300 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span>
+                <strong className="text-slate-900 dark:text-white">Publicadores:</strong>{' '}
+                {stats.nonRegularRosterCount}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="text-slate-900 dark:text-white">Pioneiros auxiliares:</strong>{' '}
+                {stats.auxPioneerCount}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="text-slate-900 dark:text-white">Pioneiros regulares:</strong>{' '}
+                {stats.regularPioneerRosterCount}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="text-slate-900 dark:text-white">Horas:</strong> {stats.totalHours}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="text-slate-900 dark:text-white">Estudos:</strong>{' '}
+                {stats.totalStudies}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {stats.monthEntriesCount} registro(s) lançado(s) no mês
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('resumo_betel')}
+              className="min-h-[32px] px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+              <span>Abrir Resumo Betel (S-1)</span>
+            </button>
           </div>
 
           {/* 5 Field Service Groups & WhatsApp Reminder Panel */}

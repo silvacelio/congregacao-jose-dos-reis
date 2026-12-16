@@ -7,14 +7,26 @@ export interface MonthlyExcelRow {
   name: string;
   privilegeLabel: string;
   isRegularPioneer: boolean;
+  isSpecialPioneer?: boolean;
+  isFieldMissionary?: boolean;
   received: boolean;
   hasDuplicate: boolean;
   secretaryReceived: boolean;
   participated: boolean | null;
   hours: number;
+  creditHours?: number;
   bibleStudies: number;
   isAuxiliaryPioneer: boolean;
   observations: string;
+}
+
+export interface MonthlyAttendanceSummaryExcel {
+  midweekMeetings: number;
+  midweekTotal: number;
+  midweekAvg: string;
+  weekendMeetings: number;
+  weekendTotal: number;
+  weekendAvg: string;
 }
 
 export interface MonthlyExcelGroupSummary {
@@ -375,8 +387,21 @@ export function exportMonthlyReportsToExcel(params: {
   monthLabel: string;
   rows: MonthlyExcelRow[];
   groupSummaries: MonthlyExcelGroupSummary[];
+  attendanceSummary?: MonthlyAttendanceSummaryExcel;
+  pendingNames?: string[];
+  duplicateCount?: number;
+  unmatchedCount?: number;
 }): void {
-  const { monthCode, monthLabel, rows, groupSummaries } = params;
+  const {
+    monthCode,
+    monthLabel,
+    rows,
+    groupSummaries,
+    attendanceSummary,
+    pendingNames = [],
+    duplicateCount = 0,
+    unmatchedCount = 0,
+  } = params;
 
   const mainHeaders = [
     '#',
@@ -408,60 +433,164 @@ export function exportMonthlyReportsToExcel(params: {
     r.secretaryReceived ? 'Sim' : 'Não',
   ]);
 
+  const isSpecialOrMissionary = (r: MonthlyExcelRow) =>
+    Boolean(r.isSpecialPioneer || r.isFieldMissionary);
+  const isRegularOnly = (r: MonthlyExcelRow) =>
+    !isSpecialOrMissionary(r) && r.isRegularPioneer;
+  const isAuxOnly = (r: MonthlyExcelRow) =>
+    !isSpecialOrMissionary(r) && !r.isRegularPioneer && r.isAuxiliaryPioneer;
+  const isPublisherOnly = (r: MonthlyExcelRow) =>
+    !isSpecialOrMissionary(r) && !r.isRegularPioneer && !r.isAuxiliaryPioneer;
+
   const receivedRows = rows.filter((r) => r.received);
-  const regularPioneerRows = receivedRows.filter((r) => r.isRegularPioneer);
-  const auxPioneerRows = receivedRows.filter(
-    (r) => !r.isRegularPioneer && r.isAuxiliaryPioneer
-  );
-  const publisherRows = receivedRows.filter(
-    (r) => !r.isRegularPioneer && !r.isAuxiliaryPioneer
+
+  const specialBaseRows = rows.filter(isSpecialOrMissionary);
+  const regularBaseRows = rows.filter(isRegularOnly);
+  const auxReceivedRows = receivedRows.filter(isAuxOnly);
+  const publisherReceivedRows = receivedRows.filter(isPublisherOnly);
+  const regularReceivedRows = receivedRows.filter(isRegularOnly);
+  const specialReceivedRows = receivedRows.filter(isSpecialOrMissionary);
+  const publisherBaseCount = Math.max(
+    0,
+    rows.length - specialBaseRows.length - regularBaseRows.length - auxReceivedRows.length
   );
 
   const sumHours = (arr: MonthlyExcelRow[]) =>
     arr.reduce((acc, item) => acc + (Number(item.hours) || 0), 0);
+  const sumCreditHours = (arr: MonthlyExcelRow[]) =>
+    arr.reduce((acc, item) => acc + (Number(item.creditHours) || 0), 0);
   const sumStudies = (arr: MonthlyExcelRow[]) =>
     arr.reduce((acc, item) => acc + (Number(item.bibleStudies) || 0), 0);
   const countParticipated = (arr: MonthlyExcelRow[]) =>
     arr.filter((item) => item.participated === true).length;
+  const countNotParticipated = (arr: MonthlyExcelRow[]) =>
+    arr.filter((item) => item.participated === false).length;
+  const calcAvgHours = (arr: MonthlyExcelRow[]) => {
+    const part = countParticipated(arr);
+    if (part <= 0) return 0;
+    return Number((sumHours(arr) / part).toFixed(1));
+  };
 
-  const summaryRows: (string | number)[][] = [
-    ['CONGREGAÇÃO JOSÉ DOS REIS — Nº 32078'],
-    [`Resumo Mensal de Serviço de Campo (S-1) — ${monthLabel} (${monthCode})`],
-    [],
-    ['Total de Publicadores na Lista', rows.length],
-    ['Relatórios Recebidos', receivedRows.length],
-    ['Relatórios Pendentes', Math.max(0, rows.length - receivedRows.length)],
-    [],
-    ['Categoria (S-1)', 'Relatórios Recebidos', 'Participaram', 'Horas Totais', 'Estudos Bíblicos'],
+  const summaryRows: (string | number)[][] = [];
+  const summaryBoldRows: number[] = [];
+
+  const pushSummaryRow = (row: (string | number)[], bold = false) => {
+    if (bold) summaryBoldRows.push(summaryRows.length);
+    summaryRows.push(row);
+  };
+
+  pushSummaryRow(['CONGREGAÇÃO JOSÉ DOS REIS — Nº 32078'], true);
+  pushSummaryRow([`Resumo Mensal Consolidado (Betel / S-1) — ${monthLabel} (${monthCode})`]);
+  pushSummaryRow([]);
+  pushSummaryRow(['Total de Publicadores na Lista', rows.length]);
+  pushSummaryRow(['Relatórios Recebidos', receivedRows.length]);
+  pushSummaryRow(['Participaram do Ministério', countParticipated(receivedRows)]);
+  pushSummaryRow(['Relataram "Não Participou"', countNotParticipated(receivedRows)]);
+  pushSummaryRow(['Relatórios Pendentes', Math.max(0, rows.length - receivedRows.length)]);
+  if (duplicateCount > 0) {
+    pushSummaryRow(['Atenção — Relatórios Duplicados no Mês', duplicateCount]);
+  }
+  if (unmatchedCount > 0) {
+    pushSummaryRow(['Atenção — Relatórios Fora da Lista Ativa', unmatchedCount]);
+  }
+  pushSummaryRow([]);
+  pushSummaryRow(
     [
-      'Publicadores',
-      publisherRows.length,
-      countParticipated(publisherRows),
-      sumHours(publisherRows),
-      sumStudies(publisherRows),
+      'Categoria (S-1)',
+      'Cadastrados',
+      'Recebidos',
+      'Participaram',
+      'Não Part.',
+      'Horas',
+      'Horas Crédito',
+      'Estudos Bíblicos',
+      'Média Horas',
     ],
-    [
-      'Pioneiros Auxiliares',
-      auxPioneerRows.length,
-      countParticipated(auxPioneerRows),
-      sumHours(auxPioneerRows),
-      sumStudies(auxPioneerRows),
-    ],
-    [
-      'Pioneiros Regulares',
-      regularPioneerRows.length,
-      countParticipated(regularPioneerRows),
-      sumHours(regularPioneerRows),
-      sumStudies(regularPioneerRows),
-    ],
+    true
+  );
+  pushSummaryRow([
+    'Publicadores',
+    publisherBaseCount,
+    publisherReceivedRows.length,
+    countParticipated(publisherReceivedRows),
+    countNotParticipated(publisherReceivedRows),
+    sumHours(publisherReceivedRows),
+    sumCreditHours(publisherReceivedRows),
+    sumStudies(publisherReceivedRows),
+    calcAvgHours(publisherReceivedRows),
+  ]);
+  pushSummaryRow([
+    'Pioneiros Auxiliares',
+    auxReceivedRows.length,
+    auxReceivedRows.length,
+    countParticipated(auxReceivedRows),
+    countNotParticipated(auxReceivedRows),
+    sumHours(auxReceivedRows),
+    sumCreditHours(auxReceivedRows),
+    sumStudies(auxReceivedRows),
+    calcAvgHours(auxReceivedRows),
+  ]);
+  pushSummaryRow([
+    'Pioneiros Regulares',
+    regularBaseRows.length,
+    regularReceivedRows.length,
+    countParticipated(regularReceivedRows),
+    countNotParticipated(regularReceivedRows),
+    sumHours(regularReceivedRows),
+    sumCreditHours(regularReceivedRows),
+    sumStudies(regularReceivedRows),
+    calcAvgHours(regularReceivedRows),
+  ]);
+  pushSummaryRow([
+    'Pioneiros Especiais / Missionários',
+    specialBaseRows.length,
+    specialReceivedRows.length,
+    countParticipated(specialReceivedRows),
+    countNotParticipated(specialReceivedRows),
+    sumHours(specialReceivedRows),
+    sumCreditHours(specialReceivedRows),
+    sumStudies(specialReceivedRows),
+    calcAvgHours(specialReceivedRows),
+  ]);
+  pushSummaryRow(
     [
       'TOTAL GERAL RECEBIDO',
+      rows.length,
       receivedRows.length,
       countParticipated(receivedRows),
+      countNotParticipated(receivedRows),
       sumHours(receivedRows),
+      sumCreditHours(receivedRows),
       sumStudies(receivedRows),
+      calcAvgHours(receivedRows),
     ],
-  ];
+    true
+  );
+
+  if (attendanceSummary) {
+    pushSummaryRow([]);
+    pushSummaryRow(['Assistência às Reuniões (S-88)', 'Reuniões', 'Total Presentes', 'Média'], true);
+    pushSummaryRow([
+      'Reunião do Meio de Semana',
+      attendanceSummary.midweekMeetings,
+      attendanceSummary.midweekTotal,
+      attendanceSummary.midweekAvg,
+    ]);
+    pushSummaryRow([
+      'Reunião do Fim de Semana',
+      attendanceSummary.weekendMeetings,
+      attendanceSummary.weekendTotal,
+      attendanceSummary.weekendAvg,
+    ]);
+  }
+
+  if (pendingNames.length > 0) {
+    pushSummaryRow([]);
+    pushSummaryRow([`Pendentes no Mês (${pendingNames.length})`], true);
+    pendingNames.forEach((name, idx) => {
+      pushSummaryRow([idx + 1, name]);
+    });
+  }
 
   const groupHeaders = [
     'Grupo',
@@ -484,17 +613,17 @@ export function exportMonthlyReportsToExcel(params: {
 
   const bytes = buildXlsxBytes([
     {
+      name: 'Resumo S-1',
+      colWidths: [36, 14, 13, 14, 12, 12, 15, 17, 14],
+      rows: summaryRows,
+      boldRows: summaryBoldRows,
+    },
+    {
       name: 'Relatórios do Mês',
       colWidths: [6, 22, 36, 28, 12, 17, 12, 10, 10, 19, 32, 20],
       rows: [mainHeaders, ...mainData],
       boldRows: [0],
       autoFilterRef: `A1:L${Math.max(2, mainData.length + 1)}`,
-    },
-    {
-      name: 'Resumo S-1',
-      colWidths: [34, 22, 14, 15, 18],
-      rows: summaryRows,
-      boldRows: [0, 7, 11],
     },
     {
       name: 'Por Grupo',
