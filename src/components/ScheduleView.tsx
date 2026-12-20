@@ -191,6 +191,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         label: string;
         onlyElders?: boolean;
         onlyEldersAndServants?: boolean;
+        isPrayer?: boolean;
         allowPairJoin?: boolean;
         value: string;
       }
@@ -252,6 +253,18 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
   const publishersOnly = useMemo(
     () => activeParticipants.filter((p) => p.category === 'estudante'),
     [activeParticipants]
+  );
+  const designatedPrayerPublishers = useMemo(
+    () => publishersOnly.filter((p) => Array.isArray(p.allowedParts) && p.allowedParts.includes('oracao')),
+    [publishersOnly]
+  );
+  const otherPublishersForPrayer = useMemo(
+    () => publishersOnly.filter((p) => !Array.isArray(p.allowedParts) || !p.allowedParts.includes('oracao')),
+    [publishersOnly]
+  );
+  const prayerEligible = useMemo(
+    () => [...eldersAndServants, ...designatedPrayerPublishers, ...otherPublishersForPrayer],
+    [eldersAndServants, designatedPrayerPublishers, otherPublishersForPrayer]
   );
   const studentsFirst = useMemo(
     () => [...publishersOnly, ...eldersAndServants],
@@ -1088,7 +1101,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               : 'bg-[#0e6ba8]/10 hover:bg-[#0e6ba8]/20 text-[#0e6ba8] dark:text-[#64b5e8] border border-[#0e6ba8]/25'
                           }`}
                         >
-                          <span>{displaySchedule.openingPrayerName || 'Selecionar'}</span>
+                          <span>{displaySchedule.openingPrayerName || 'Selecionar / Digitar'}</span>
                           {displaySchedule.openingPrayerName ? (
                             <Edit3 className="w-3.5 h-3.5 opacity-60 shrink-0" />
                           ) : (
@@ -1163,7 +1176,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                               : 'bg-[#0e6ba8]/10 hover:bg-[#0e6ba8]/20 text-[#0e6ba8] dark:text-[#64b5e8] border border-[#0e6ba8]/25'
                           }`}
                         >
-                          <span>{displaySchedule.closingPrayerName || 'Selecionar'}</span>
+                          <span>{displaySchedule.closingPrayerName || 'Selecionar / Digitar'}</span>
                           {displaySchedule.closingPrayerName ? (
                             <Edit3 className="w-3.5 h-3.5 opacity-60 shrink-0" />
                           ) : (
@@ -1739,10 +1752,11 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 label: string;
                 onlyElders?: boolean;
                 onlyEldersAndServants?: boolean;
+                isPrayer?: boolean;
                 allowPairJoin?: boolean;
               }[] = [
                 { key: 'chairman', label: 'Presidente', onlyElders: true },
-                { key: 'openingPrayer', label: 'Oração Inicial', onlyEldersAndServants: true },
+                { key: 'openingPrayer', label: 'Oração Inicial', isPrayer: true },
                 { key: 'speaker', label: 'Orador (Opcional)' },
                 { key: 'talkTheme', label: 'Tema do Discurso (Opcional)' },
                 { key: 'watchtowerConductor', label: 'Dir. A Sentinela', onlyElders: true },
@@ -1752,7 +1766,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 { key: 'videoOperator', label: 'Operador Vídeo', allowPairJoin: true },
                 { key: 'audioOperator', label: 'Operador Áudio', allowPairJoin: true },
                 { key: 'zoomAttendant', label: 'Indicador Zoom', allowPairJoin: true },
-                { key: 'closingPrayer', label: 'Oração Final', onlyEldersAndServants: true },
+                { key: 'closingPrayer', label: 'Oração Final', isPrayer: true },
               ];
 
               return (
@@ -1803,6 +1817,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                                     label: `Domingo · ${field.label}`,
                                     onlyElders: field.onlyElders,
                                     onlyEldersAndServants: field.onlyEldersAndServants,
+                                    isPrayer: field.isPrayer,
                                     allowPairJoin: field.allowPairJoin,
                                     value: val,
                                   })
@@ -2056,12 +2071,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
 
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                      Oração Inicial ({eldersAndServants.length})
+                      Oração Inicial ({prayerEligible.length})
                     </label>
                     <select
                       value={editingSchedule.openingPrayerId}
                       onChange={(e) => {
-                        const found = eldersAndServants.find((p) => p.id === e.target.value);
+                        const found = prayerEligible.find((p) => p.id === e.target.value);
                         setEditingSchedule({
                           ...editingSchedule,
                           openingPrayerId: found?.id || '',
@@ -2070,12 +2085,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       }}
                       className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
                     >
-                      <option value="">Selecionar irmão ({eldersAndServants.length})...</option>
-                      {eldersAndServants.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
-                        </option>
-                      ))}
+                      <option value="">Selecionar irmão ({prayerEligible.length})...</option>
+                      <optgroup label={`Anciãos e Servos Ministeriais (${eldersAndServants.length})`}>
+                        {eldersAndServants.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {designatedPrayerPublishers.length > 0 && (
+                        <optgroup label={`Publicadores designados para Oração (${designatedPrayerPublishers.length})`}>
+                          {designatedPrayerPublishers.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {otherPublishersForPrayer.length > 0 && (
+                        <optgroup label={`Outros Publicadores (${otherPublishersForPrayer.length})`}>
+                          {otherPublishersForPrayer.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                     <input
                       type="text"
@@ -2087,19 +2122,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           openingPrayerName: e.target.value,
                         })
                       }
-                      placeholder="Ou digitar nome..."
+                      placeholder="Ou digitar nome livremente..."
                       className="w-full min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
                     />
                   </div>
 
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                      Oração Final ({eldersAndServants.length})
+                      Oração Final ({prayerEligible.length})
                     </label>
                     <select
                       value={editingSchedule.closingPrayerId}
                       onChange={(e) => {
-                        const found = eldersAndServants.find((p) => p.id === e.target.value);
+                        const found = prayerEligible.find((p) => p.id === e.target.value);
                         setEditingSchedule({
                           ...editingSchedule,
                           closingPrayerId: found?.id || '',
@@ -2108,12 +2143,32 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       }}
                       className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
                     >
-                      <option value="">Selecionar irmão ({eldersAndServants.length})...</option>
-                      {eldersAndServants.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
-                        </option>
-                      ))}
+                      <option value="">Selecionar irmão ({prayerEligible.length})...</option>
+                      <optgroup label={`Anciãos e Servos Ministeriais (${eldersAndServants.length})`}>
+                        {eldersAndServants.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {designatedPrayerPublishers.length > 0 && (
+                        <optgroup label={`Publicadores designados para Oração (${designatedPrayerPublishers.length})`}>
+                          {designatedPrayerPublishers.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {otherPublishersForPrayer.length > 0 && (
+                        <optgroup label={`Outros Publicadores (${otherPublishersForPrayer.length})`}>
+                          {otherPublishersForPrayer.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatOptionLabel(p, assignedInEditorIds, assignedInEditorNames)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                     <input
                       type="text"
@@ -2125,7 +2180,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           closingPrayerName: e.target.value,
                         })
                       }
-                      placeholder="Ou digitar nome..."
+                      placeholder="Ou digitar nome livremente..."
                       className="w-full min-h-[40px] px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
                     />
                   </div>
@@ -2730,6 +2785,29 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   const sunTarget = quickAssign;
                   const groups = sunTarget.onlyElders
                     ? [{ group: `Anciãos (${eldersOnly.length})`, items: eldersOnly }]
+                    : sunTarget.isPrayer
+                    ? [
+                        {
+                          group: `Anciãos e Servos Ministeriais (${eldersAndServants.length})`,
+                          items: eldersAndServants,
+                        },
+                        ...(designatedPrayerPublishers.length > 0
+                          ? [
+                              {
+                                group: `Publicadores designados para Oração (${designatedPrayerPublishers.length})`,
+                                items: designatedPrayerPublishers,
+                              },
+                            ]
+                          : []),
+                        ...(otherPublishersForPrayer.length > 0
+                          ? [
+                              {
+                                group: `Outros Publicadores (${otherPublishersForPrayer.length})`,
+                                items: otherPublishersForPrayer,
+                              },
+                            ]
+                          : []),
+                      ]
                     : sunTarget.onlyEldersAndServants
                     ? [{ group: `Anciãos e Servos (${eldersAndServants.length})`, items: eldersAndServants }]
                     : [
@@ -3052,16 +3130,39 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   const target = quickAssign;
                   const isEldersOnly =
                     target.kind === 'chairman' || target.kind === 'cbsConductor';
+                  const isPrayer =
+                    target.kind === 'openingPrayer' || target.kind === 'closingPrayer';
                   const isRestrictedEldersServants =
                     isEldersOnly ||
-                    target.kind === 'openingPrayer' ||
-                    target.kind === 'closingPrayer' ||
                     target.kind === 'cbsReader' ||
                     ((target.kind === 'treasures' || target.kind === 'christianLife') &&
                       target.onlyEldersAndServants);
 
                   const groups = isEldersOnly
                     ? [{ group: `Anciãos (${eldersOnly.length})`, items: eldersOnly }]
+                    : isPrayer
+                    ? [
+                        {
+                          group: `Anciãos e Servos Ministeriais (${eldersAndServants.length})`,
+                          items: eldersAndServants,
+                        },
+                        ...(designatedPrayerPublishers.length > 0
+                          ? [
+                              {
+                                group: `Publicadores designados para Oração (${designatedPrayerPublishers.length})`,
+                                items: designatedPrayerPublishers,
+                              },
+                            ]
+                          : []),
+                        ...(otherPublishersForPrayer.length > 0
+                          ? [
+                              {
+                                group: `Outros Publicadores (${otherPublishersForPrayer.length})`,
+                                items: otherPublishersForPrayer,
+                              },
+                            ]
+                          : []),
+                      ]
                     : isRestrictedEldersServants
                     ? [{ group: `Anciãos e Servos Ministeriais (${eldersAndServants.length})`, items: eldersAndServants }]
                     : [
@@ -3091,20 +3192,31 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         </div>
                       )}
 
-                      <input
-                        type="text"
-                        value={target.selectedName}
-                        onChange={(e) => {
-                          setQuickSearch(e.target.value);
-                          setQuickAssign({
-                            ...target,
-                            selectedId: '',
-                            selectedName: e.target.value,
-                          });
-                        }}
-                        placeholder="Buscar na lista ou digitar o nome..."
-                        className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
-                      />
+                      <div className="space-y-1.5">
+                        <input
+                          type="text"
+                          value={target.selectedName}
+                          onChange={(e) => {
+                            setQuickSearch(e.target.value);
+                            setQuickAssign({
+                              ...target,
+                              selectedId: '',
+                              selectedName: e.target.value,
+                            });
+                          }}
+                          placeholder={
+                            isPrayer
+                              ? 'Buscar na lista ou digitar o nome de quem fará a oração...'
+                              : 'Buscar na lista ou digitar o nome...'
+                          }
+                          className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
+                        />
+                        {isPrayer && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 px-1">
+                            Você pode escolher Anciãos, Servos, publicadores designados (com permissão “Oração” na aba Mais) ou digitar qualquer nome manualmente.
+                          </p>
+                        )}
+                      </div>
 
                       <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800">
                         {groups.map(({ group, items }) => {
