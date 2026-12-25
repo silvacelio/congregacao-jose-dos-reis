@@ -1,18 +1,23 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   BookOpen,
   Calendar,
+  Pencil,
   Plus,
   Search,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { SpeakerAssignment } from '../types';
 
 interface OradoresTabProps {
   isElder: boolean;
   assignments: SpeakerAssignment[];
-  onSaveAssignment: (assignment: Omit<SpeakerAssignment, 'id'>) => Promise<void>;
+  onSaveAssignment: (
+    assignment: Omit<SpeakerAssignment, 'id'>,
+    editingId?: string
+  ) => Promise<void>;
   onDeleteAssignment: (id: string) => Promise<void>;
 }
 
@@ -244,11 +249,49 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
   const [themeNumber, setThemeNumber] = useState<number>(1);
   const [themeText, setThemeText] = useState(OFFICIAL_TALK_THEMES[0].title);
   const [invitedCongregation, setInvitedCongregation] = useState('Local');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const formRef = useRef<HTMLDivElement | null>(null);
 
   const selectedThemeIsUnused = isUnusedTheme(
     OFFICIAL_TALK_THEMES.find((t) => t.number === themeNumber)?.title || ''
   );
+
+  const resetForm = () => {
+    setEditingId(null);
+    setDate('');
+    setMonth('Janeiro 2027');
+    setCongregation('Local');
+    setSpeakerName('');
+    setThemeNumber(1);
+    setThemeText(OFFICIAL_TALK_THEMES[0].title);
+    setInvitedCongregation('Local');
+    setFormError('');
+  };
+
+  const handleStartEdit = (a: SpeakerAssignment) => {
+    setEditingId(a.id);
+    setDate(a.date);
+    setMonth(a.month);
+    setCongregation(a.congregation);
+    setSpeakerName(a.speakerName);
+    setThemeNumber(a.themeNumber);
+    setThemeText(a.themeText);
+    setInvitedCongregation(a.invitedCongregation);
+    setFormError('');
+    setActiveSubTab('escala');
+    requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const handleDelete = async (id: string) => {
+    await onDeleteAssignment(id);
+    if (editingId === id) {
+      resetForm();
+    }
+  };
 
   const handleThemeNumberChange = (num: number) => {
     setThemeNumber(num);
@@ -267,24 +310,52 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
 
   const handleAddAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!speakerName.trim() || !date) return;
+    if (!date) {
+      setFormError('Informe a data do discurso.');
+      return;
+    }
+    if (month.trim().length < 3) {
+      setFormError('Informe o mês/período com pelo menos 3 caracteres.');
+      return;
+    }
+    if (speakerName.trim().length < 2) {
+      setFormError('Informe o nome do orador com pelo menos 2 caracteres.');
+      return;
+    }
+    if (!themeText.trim()) {
+      setFormError('Informe o título do tema.');
+      return;
+    }
+    if (!congregation.trim() || !invitedCongregation.trim()) {
+      setFormError('Preencha a congregação e a origem/destino.');
+      return;
+    }
 
+    setFormError('');
     setSubmitting(true);
     try {
-      await onSaveAssignment({
-        date,
-        month,
-        congregation: congregation.trim(),
-        speakerName: speakerName.trim(),
-        themeNumber: Number(themeNumber) || 1,
-        themeText: themeText.trim(),
-        invitedCongregation: invitedCongregation.trim(),
-        updatedBy: 'Ancião Secretário',
-      });
-      setSpeakerName('');
-      setDate('');
+      await onSaveAssignment(
+        {
+          date,
+          month,
+          congregation: congregation.trim(),
+          speakerName: speakerName.trim(),
+          themeNumber: Number(themeNumber) || 1,
+          themeText: themeText.trim(),
+          invitedCongregation: invitedCongregation.trim(),
+          updatedBy: 'Ancião Secretário',
+        },
+        editingId ?? undefined
+      );
+      if (editingId) {
+        resetForm();
+      } else {
+        setSpeakerName('');
+        setDate('');
+      }
     } catch (err) {
       console.error('Erro ao salvar orador:', err);
+      setFormError('Não foi possível salvar a designação. Tente novamente.');
     } finally {
       setSubmitting(false);
     }
@@ -360,11 +431,35 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Add Assignment Form (Elder Only) */}
           {isElder && (
-            <div className="lg:col-span-1 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-                <Plus className="w-5 h-5 text-blue-600" />
-                Agendar Orador / Discurso
-              </h2>
+            <div
+              ref={formRef}
+              className={`lg:col-span-1 rounded-3xl bg-white dark:bg-slate-900 border p-6 shadow-sm transition-colors ${
+                editingId
+                  ? 'border-blue-400 dark:border-blue-600 ring-2 ring-blue-500/20'
+                  : 'border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  {editingId ? (
+                    <Pencil className="w-5 h-5 text-blue-600" />
+                  ) : (
+                    <Plus className="w-5 h-5 text-blue-600" />
+                  )}
+                  {editingId ? 'Corrigir Designação' : 'Agendar Orador / Discurso'}
+                </h2>
+                {editingId && (
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    title="Cancelar edição"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Cancelar
+                  </button>
+                )}
+              </div>
 
               <form onSubmit={handleAddAssignment} className="space-y-4">
                 <div>
@@ -470,13 +565,35 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                   />
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/30 transition-all disabled:opacity-50"
-                >
-                  {submitting ? 'Salvando...' : 'Adicionar à Escala'}
-                </button>
+                {formError && (
+                  <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                    {formError}
+                  </p>
+                )}
+
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/30 transition-all disabled:opacity-50"
+                  >
+                    {submitting
+                      ? 'Salvando...'
+                      : editingId
+                      ? 'Salvar Alterações'
+                      : 'Adicionar à Escala'}
+                  </button>
+                  {editingId && (
+                    <button
+                      type="button"
+                      onClick={resetForm}
+                      disabled={submitting}
+                      className="px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-sm transition-all disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
               </form>
             </div>
           )}
@@ -521,7 +638,14 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {filteredAssignments.map((a) => (
-                      <tr key={a.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                      <tr
+                        key={a.id}
+                        className={`transition-colors ${
+                          editingId === a.id
+                            ? 'bg-blue-50/80 dark:bg-blue-950/30'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
                         <td className="py-3 px-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
                           {a.month}
                         </td>
@@ -545,13 +669,25 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                         </td>
                         {isElder && (
                           <td className="py-3 px-3 text-right">
-                            <button
-                              onClick={() => void onDeleteAssignment(a.id)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors"
-                              title="Excluir designação"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEdit(a)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
+                                title="Corrigir designação"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Corrigir
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDelete(a.id)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors"
+                                title="Excluir designação"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         )}
                       </tr>

@@ -3212,24 +3212,39 @@ function AppContent() {
     }
   };
 
-  const handleSaveSpeakerAssignment = async (payload: Omit<SpeakerAssignment, 'id'>) => {
+  const handleSaveSpeakerAssignment = async (
+    payload: Omit<SpeakerAssignment, 'id'>,
+    editingId?: string
+  ) => {
     if (!firebaseUser || !isElder) return;
+    const sanitized = {
+      date: payload.date.trim().slice(0, 20),
+      month: payload.month.trim().slice(0, 40),
+      congregation: payload.congregation.trim().slice(0, 120),
+      speakerName: payload.speakerName.trim().slice(0, 120),
+      themeNumber: Math.max(0, Math.min(500, Number(payload.themeNumber) || 1)),
+      themeText: payload.themeText.trim().slice(0, 200),
+      invitedCongregation: payload.invitedCongregation.trim().slice(0, 120),
+      updatedBy: firebaseUser.uid,
+    };
     try {
-      await addDoc(collection(db, 'speakerAssignments'), {
-        date: payload.date.trim().slice(0, 20),
-        month: payload.month.trim().slice(0, 40),
-        congregation: payload.congregation.trim().slice(0, 120),
-        speakerName: payload.speakerName.trim().slice(0, 120),
-        themeNumber: Math.max(0, Math.min(500, Number(payload.themeNumber) || 1)),
-        themeText: payload.themeText.trim().slice(0, 200),
-        invitedCongregation: payload.invitedCongregation.trim().slice(0, 120),
-        updatedBy: firebaseUser.uid,
-        createdAt: serverTimestamp(),
-      });
-      showToast('Designação de orador salva.');
+      if (editingId) {
+        await updateDoc(doc(db, 'speakerAssignments', editingId), sanitized);
+        showToast('Designação de orador atualizada.');
+      } else {
+        await addDoc(collection(db, 'speakerAssignments'), {
+          ...sanitized,
+          createdAt: serverTimestamp(),
+        });
+        showToast('Designação de orador salva.');
+      }
     } catch (err) {
       console.error('Erro ao salvar orador:', err);
-      handleFirestoreError(err, OperationType.CREATE, 'speakerAssignments');
+      handleFirestoreError(
+        err,
+        editingId ? OperationType.UPDATE : OperationType.CREATE,
+        editingId ? `speakerAssignments/${editingId}` : 'speakerAssignments'
+      );
     }
   };
 
