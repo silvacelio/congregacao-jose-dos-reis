@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
   BookOpen,
   Calendar,
   Pencil,
@@ -231,6 +233,83 @@ const ACTIVE_TALK_THEMES_COUNT = OFFICIAL_TALK_THEMES.filter(
   (t) => !isUnusedTheme(t.title)
 ).length;
 
+type SpeakerDirection = 'recebido' | 'enviado';
+type ListFilter = 'todos' | 'recebido' | 'enviado';
+
+const SENT_PREFIX = 'Enviado';
+const SENT_SEPARATOR = ' · ';
+
+const MONTH_NAMES_PT = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+const parseAssignmentDirection = (
+  assignment: SpeakerAssignment
+): { direction: SpeakerDirection; note: string } => {
+  const raw = (assignment.congregation || '').trim();
+  if (raw === SENT_PREFIX) {
+    return { direction: 'enviado', note: '' };
+  }
+  if (raw.startsWith(`${SENT_PREFIX}${SENT_SEPARATOR}`)) {
+    return {
+      direction: 'enviado',
+      note: raw.slice(`${SENT_PREFIX}${SENT_SEPARATOR}`.length).trim(),
+    };
+  }
+  return { direction: 'recebido', note: '' };
+};
+
+const encodeSentCongregation = (note: string): string => {
+  const clean = note.trim();
+  if (!clean) return SENT_PREFIX;
+  const maxNoteLen = 120 - `${SENT_PREFIX}${SENT_SEPARATOR}`.length;
+  return `${SENT_PREFIX}${SENT_SEPARATOR}${clean.slice(0, maxNoteLen)}`;
+};
+
+const formatDateBR = (dateStr: string): string => {
+  const clean = (dateStr || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(clean);
+  if (match) {
+    const [, yyyy, mm, dd] = match;
+    return `${dd}/${mm}/${yyyy}`;
+  }
+  return clean || '—';
+};
+
+const monthLabelFromIso = (dateStr: string): string | null => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((dateStr || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  if (!MONTH_NAMES_PT[monthIdx] || !year) return null;
+  return `${MONTH_NAMES_PT[monthIdx]} ${year}`;
+};
+
+const getDefaultMonthLabel = (): string => {
+  const now = new Date();
+  return `${MONTH_NAMES_PT[now.getMonth()]} ${now.getFullYear()}`;
+};
+
+const compareByDateAsc = (a: SpeakerAssignment, b: SpeakerAssignment): number => {
+  const da = (a.date || '').trim();
+  const db = (b.date || '').trim();
+  if (da && db && da !== db) return da.localeCompare(db);
+  if (da && !db) return -1;
+  if (!da && db) return 1;
+  return (a.speakerName || '').localeCompare(b.speakerName || '', 'pt-BR');
+};
+
 export const OradoresTab: React.FC<OradoresTabProps> = ({
   isElder,
   assignments,
@@ -238,17 +317,20 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
   onDeleteAssignment,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'escala' | 'temas'>('escala');
+  const [listFilter, setListFilter] = useState<ListFilter>('recebido');
   const [searchTerm, setSearchTerm] = useState('');
   const [themeSearch, setThemeSearch] = useState('');
   const [showUnusedThemes, setShowUnusedThemes] = useState(false);
 
+  const [direction, setDirection] = useState<SpeakerDirection>('recebido');
   const [date, setDate] = useState('');
-  const [month, setMonth] = useState('Janeiro 2027');
+  const [month, setMonth] = useState(getDefaultMonthLabel);
   const [congregation, setCongregation] = useState('Local');
   const [speakerName, setSpeakerName] = useState('');
   const [themeNumber, setThemeNumber] = useState<number>(1);
   const [themeText, setThemeText] = useState(OFFICIAL_TALK_THEMES[0].title);
   const [invitedCongregation, setInvitedCongregation] = useState('Local');
+  const [sentNote, setSentNote] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -258,27 +340,64 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
     OFFICIAL_TALK_THEMES.find((t) => t.number === themeNumber)?.title || ''
   );
 
-  const resetForm = () => {
+  const resetForm = (keepDirection?: SpeakerDirection) => {
+    const targetDir = keepDirection ?? direction;
     setEditingId(null);
+    setDirection(targetDir);
     setDate('');
-    setMonth('Janeiro 2027');
+    setMonth(getDefaultMonthLabel());
     setCongregation('Local');
     setSpeakerName('');
     setThemeNumber(1);
     setThemeText(OFFICIAL_TALK_THEMES[0].title);
-    setInvitedCongregation('Local');
+    setInvitedCongregation(targetDir === 'enviado' ? '' : 'Local');
+    setSentNote('');
     setFormError('');
   };
 
+  const handleDirectionChange = (nextDir: SpeakerDirection) => {
+    setDirection(nextDir);
+    setFormError('');
+    if (nextDir === 'enviado') {
+      if (invitedCongregation.trim().toLowerCase() === 'local') {
+        setInvitedCongregation('');
+      }
+    } else {
+      if (
+        !congregation.trim() ||
+        congregation.trim() === SENT_PREFIX ||
+        congregation.trim().startsWith(`${SENT_PREFIX}${SENT_SEPARATOR}`)
+      ) {
+        setCongregation('Local');
+      }
+      if (!invitedCongregation.trim()) {
+        setInvitedCongregation('Local');
+      }
+    }
+  };
+
+  const handleDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (!editingId) {
+      const suggested = monthLabelFromIso(nextDate);
+      if (suggested) {
+        setMonth(suggested);
+      }
+    }
+  };
+
   const handleStartEdit = (a: SpeakerAssignment) => {
+    const parsed = parseAssignmentDirection(a);
     setEditingId(a.id);
+    setDirection(parsed.direction);
     setDate(a.date);
     setMonth(a.month);
-    setCongregation(a.congregation);
+    setCongregation(parsed.direction === 'recebido' ? a.congregation : 'Local');
     setSpeakerName(a.speakerName);
     setThemeNumber(a.themeNumber);
     setThemeText(a.themeText);
     setInvitedCongregation(a.invitedCongregation);
+    setSentNote(parsed.note);
     setFormError('');
     setActiveSubTab('escala');
     requestAnimationFrame(() => {
@@ -326,10 +445,23 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
       setFormError('Informe o título do tema.');
       return;
     }
-    if (!congregation.trim() || !invitedCongregation.trim()) {
-      setFormError('Preencha a congregação e a origem/destino.');
+    if (direction === 'recebido' && !congregation.trim()) {
+      setFormError('Informe a congregação sede/local.');
       return;
     }
+    if (!invitedCongregation.trim()) {
+      setFormError(
+        direction === 'enviado'
+          ? 'Informe a congregação de destino.'
+          : 'Informe a congregação convidada/visitante.'
+      );
+      return;
+    }
+
+    const storedCongregation =
+      direction === 'enviado'
+        ? encodeSentCongregation(sentNote)
+        : congregation.trim();
 
     setFormError('');
     setSubmitting(true);
@@ -337,8 +469,8 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
       await onSaveAssignment(
         {
           date,
-          month,
-          congregation: congregation.trim(),
+          month: month.trim(),
+          congregation: storedCongregation,
           speakerName: speakerName.trim(),
           themeNumber: Number(themeNumber) || 1,
           themeText: themeText.trim(),
@@ -347,11 +479,21 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
         },
         editingId ?? undefined
       );
+
+      // Garante que o usuário veja imediatamente o registro salvo caso esteja em outra subaba
+      if (listFilter !== 'todos' && listFilter !== direction) {
+        setListFilter(direction);
+      }
+
       if (editingId) {
-        resetForm();
+        resetForm(direction);
       } else {
         setSpeakerName('');
         setDate('');
+        setSentNote('');
+        if (direction === 'enviado') {
+          setInvitedCongregation('');
+        }
       }
     } catch (err) {
       console.error('Erro ao salvar orador:', err);
@@ -361,18 +503,37 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
     }
   };
 
+  const counts = useMemo(() => {
+    let recebido = 0;
+    let enviado = 0;
+    for (const a of assignments) {
+      const { direction: dir } = parseAssignmentDirection(a);
+      if (dir === 'enviado') enviado += 1;
+      else recebido += 1;
+    }
+    return { todos: assignments.length, recebido, enviado };
+  }, [assignments]);
+
   const filteredAssignments = useMemo(() => {
-    return assignments.filter((a) => {
-      if (!searchTerm.trim()) return true;
-      const term = normalizeSearch(searchTerm);
-      return (
-        normalizeSearch(a.speakerName).includes(term) ||
-        normalizeSearch(a.congregation).includes(term) ||
-        normalizeSearch(a.themeText).includes(term) ||
-        String(a.themeNumber).includes(term)
-      );
-    });
-  }, [assignments, searchTerm]);
+    const term = normalizeSearch(searchTerm);
+    return [...assignments]
+      .filter((a) => {
+        const { direction: dir, note } = parseAssignmentDirection(a);
+        if (listFilter !== 'todos' && dir !== listFilter) return false;
+        if (!term) return true;
+        return (
+          normalizeSearch(a.speakerName).includes(term) ||
+          normalizeSearch(a.congregation).includes(term) ||
+          normalizeSearch(a.invitedCongregation).includes(term) ||
+          normalizeSearch(a.themeText).includes(term) ||
+          normalizeSearch(a.month).includes(term) ||
+          normalizeSearch(formatDateBR(a.date)).includes(term) ||
+          normalizeSearch(note).includes(term) ||
+          String(a.themeNumber).includes(term)
+        );
+      })
+      .sort(compareByDateAsc);
+  }, [assignments, listFilter, searchTerm]);
 
   const filteredThemes = useMemo(() => {
     const term = normalizeSearch(themeSearch);
@@ -428,12 +589,12 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
       </div>
 
       {activeSubTab === 'escala' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Add Assignment Form (Elder Only) */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          {/* Add / Edit Assignment Form (Elder Only) */}
           {isElder && (
             <div
               ref={formRef}
-              className={`lg:col-span-1 rounded-3xl bg-white dark:bg-slate-900 border p-6 shadow-sm transition-colors ${
+              className={`xl:col-span-4 rounded-3xl bg-white dark:bg-slate-900 border p-6 shadow-sm transition-colors self-start ${
                 editingId
                   ? 'border-blue-400 dark:border-blue-600 ring-2 ring-blue-500/20'
                   : 'border-slate-200 dark:border-slate-800'
@@ -442,16 +603,16 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
               <div className="flex items-center justify-between gap-2 mb-4">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   {editingId ? (
-                    <Pencil className="w-5 h-5 text-blue-600" />
+                    <Pencil className="w-5 h-5 text-blue-600 shrink-0" />
                   ) : (
-                    <Plus className="w-5 h-5 text-blue-600" />
+                    <Plus className="w-5 h-5 text-blue-600 shrink-0" />
                   )}
                   {editingId ? 'Corrigir Designação' : 'Agendar Orador / Discurso'}
                 </h2>
                 {editingId && (
                   <button
                     type="button"
-                    onClick={resetForm}
+                    onClick={() => resetForm()}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                     title="Cancelar edição"
                   >
@@ -462,6 +623,39 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
               </div>
 
               <form onSubmit={handleAddAssignment} className="space-y-4">
+                {/* Seletor de Tipo / Direção */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Tipo de Designação
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => handleDirectionChange('recebido')}
+                      className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
+                        direction === 'recebido'
+                          ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+                      Recebido / Local
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDirectionChange('enviado')}
+                      className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-all ${
+                        direction === 'enviado'
+                          ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                      Enviado (Fora)
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Data do Discurso
@@ -469,7 +663,7 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                   <input
                     type="date"
                     value={date}
-                    onChange={(e) => setDate(e.target.value)}
+                    onChange={(e) => handleDateChange(e.target.value)}
                     required
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
@@ -489,23 +683,27 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Congregação Sede / Local
-                  </label>
-                  <input
-                    type="text"
-                    value={congregation}
-                    onChange={(e) => setCongregation(e.target.value)}
-                    placeholder="Ex: Higienópolis"
-                    required
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
+                {direction === 'recebido' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      Congregação Sede / Local
+                    </label>
+                    <input
+                      type="text"
+                      value={congregation}
+                      onChange={(e) => setCongregation(e.target.value)}
+                      placeholder="Ex: Local ou Higienópolis"
+                      required
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Nome do Orador
+                    {direction === 'enviado'
+                      ? 'Orador (da nossa congregação)'
+                      : 'Nome do Orador'}
                   </label>
                   <input
                     type="text"
@@ -553,17 +751,39 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Congregação Convidada / Visitante
+                    {direction === 'enviado'
+                      ? 'Congregação de Destino'
+                      : 'Congregação Convidada / Visitante'}
                   </label>
                   <input
                     type="text"
                     value={invitedCongregation}
                     onChange={(e) => setInvitedCongregation(e.target.value)}
-                    placeholder="Ex: Costa Rica / Local"
+                    placeholder={
+                      direction === 'enviado'
+                        ? 'Ex: Higienópolis, Costa Rica...'
+                        : 'Ex: Costa Rica / Local'
+                    }
                     required
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
+
+                {direction === 'enviado' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      Observação / Confirmação (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={105}
+                      value={sentNote}
+                      onChange={(e) => setSentNote(e.target.value)}
+                      placeholder="Ex: Confirmado, Sábado 19h..."
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                )}
 
                 {formError && (
                   <p className="text-xs font-medium text-red-600 dark:text-red-400">
@@ -575,18 +795,24 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/30 transition-all disabled:opacity-50"
+                    className={`flex-1 py-3 rounded-xl text-white font-semibold text-sm shadow-lg transition-all disabled:opacity-50 ${
+                      direction === 'enviado'
+                        ? 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/30'
+                        : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/30'
+                    }`}
                   >
                     {submitting
                       ? 'Salvando...'
                       : editingId
                       ? 'Salvar Alterações'
+                      : direction === 'enviado'
+                      ? 'Registrar Envio'
                       : 'Adicionar à Escala'}
                   </button>
                   {editingId && (
                     <button
                       type="button"
-                      onClick={resetForm}
+                      onClick={() => resetForm()}
                       disabled={submitting}
                       className="px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-sm transition-all disabled:opacity-50"
                     >
@@ -598,13 +824,65 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
             </div>
           )}
 
-          {/* Assignments Table */}
-          <div className={`${isElder ? 'lg:col-span-2' : 'lg:col-span-3'} rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm flex flex-col`}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          {/* Assignments List */}
+          <div
+            className={`${
+              isElder ? 'xl:col-span-8' : 'xl:col-span-12'
+            } rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm flex flex-col`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-blue-600" />
+                <Calendar className="w-5 h-5 text-blue-600 shrink-0" />
                 Troca de Oradores — Discursos de Fim de Semana
               </h2>
+            </div>
+
+            {/* Subabas internas: Recebidos | Enviados | Todos */}
+            <div className="flex flex-wrap items-center gap-1.5 mb-4 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 w-fit max-w-full">
+              <button
+                type="button"
+                onClick={() => setListFilter('recebido')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  listFilter === 'recebido'
+                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+                Recebidos
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-700 text-[10px] font-bold">
+                  {counts.recebido}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setListFilter('enviado')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  listFilter === 'enviado'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                Enviados
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-700 text-[10px] font-bold">
+                  {counts.enviado}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setListFilter('todos')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  listFilter === 'todos'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Todos
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-700 text-[10px] font-bold">
+                  {counts.todos}
+                </span>
+              </button>
             </div>
 
             <div className="mb-4 relative">
@@ -613,87 +891,264 @@ export const OradoresTab: React.FC<OradoresTabProps> = ({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Pesquisar por orador, congregação ou tema..."
+                placeholder="Pesquisar por orador, congregação, tema ou data..."
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
-            <div className="flex-1 overflow-x-auto">
+            <div className="flex-1">
               {filteredAssignments.length === 0 ? (
-                <div className="text-center py-16 text-slate-400 text-xs">
-                  Nenhuma designação de orador cadastrada.
+                <div className="text-center py-14 px-4 text-slate-400 text-xs rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                  {listFilter === 'enviado'
+                    ? isElder
+                      ? 'Nenhum orador enviado cadastrado. Selecione “Enviado (Fora)” no formulário para registrar saídas.'
+                      : 'Nenhum orador enviado cadastrado no momento.'
+                    : listFilter === 'recebido'
+                    ? 'Nenhum orador recebido cadastrado.'
+                    : 'Nenhuma designação de orador cadastrada.'}
                 </div>
               ) : (
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                      <th className="py-3 px-3 font-semibold">Mês</th>
-                      <th className="py-3 px-3 font-semibold">Data</th>
-                      <th className="py-3 px-3 font-semibold">Congregação</th>
-                      <th className="py-3 px-3 font-semibold">Orador</th>
-                      <th className="py-3 px-3 font-semibold">Tema</th>
-                      <th className="py-3 px-3 font-semibold">Origem/Destino</th>
-                      {isElder && <th className="py-3 px-3 text-right font-semibold">Ações</th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {filteredAssignments.map((a) => (
-                      <tr
-                        key={a.id}
-                        className={`transition-colors ${
-                          editingId === a.id
-                            ? 'bg-blue-50/80 dark:bg-blue-950/30'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                        }`}
-                      >
-                        <td className="py-3 px-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">
-                          {a.month}
-                        </td>
-                        <td className="py-3 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {a.date}
-                        </td>
-                        <td className="py-3 px-3 font-medium text-slate-900 dark:text-white">
-                          {a.congregation}
-                        </td>
-                        <td className="py-3 px-3 font-semibold text-blue-700 dark:text-blue-400">
-                          {a.speakerName}
-                        </td>
-                        <td className="py-3 px-3 text-slate-700 dark:text-slate-300 max-w-xs truncate">
-                          <span className="font-bold text-slate-900 dark:text-white mr-1.5">
-                            {a.themeNumber}.
-                          </span>
-                          {a.themeText}
-                        </td>
-                        <td className="py-3 px-3 text-slate-600 dark:text-slate-400">
-                          {a.invitedCongregation}
-                        </td>
-                        {isElder && (
-                          <td className="py-3 px-3 text-right">
-                            <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleStartEdit(a)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
-                                title="Corrigir designação"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                                Corrigir
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(a.id)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors"
-                                title="Excluir designação"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                <>
+                  {/* Mobile cards (evita cortar nome do orador e ações) */}
+                  <div className="md:hidden space-y-3">
+                    {filteredAssignments.map((a) => {
+                      const { direction: dir, note } = parseAssignmentDirection(a);
+                      const isSent = dir === 'enviado';
+                      return (
+                        <div
+                          key={a.id}
+                          className={`rounded-2xl border p-4 space-y-2.5 transition-colors ${
+                            editingId === a.id
+                              ? 'border-blue-400 dark:border-blue-600 bg-blue-50/60 dark:bg-blue-950/30'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                                  {formatDateBR(a.date)}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    isSent
+                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300'
+                                      : 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300'
+                                  }`}
+                                >
+                                  {isSent ? (
+                                    <>
+                                      <ArrowUpRight className="w-3 h-3" />
+                                      Enviado
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ArrowDownLeft className="w-3 h-3" />
+                                      Recebido
+                                    </>
+                                  )}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize mt-0.5">
+                                {a.month}
+                              </p>
                             </div>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                            {isElder && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(a)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-blue-700 dark:text-blue-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                                  title="Corrigir designação"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  Corrigir
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDelete(a.id)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                                  title="Excluir designação"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="text-sm font-semibold text-blue-700 dark:text-blue-400">
+                            {a.speakerName}
+                          </div>
+
+                          <div className="text-xs text-slate-700 dark:text-slate-300 leading-snug">
+                            <span className="font-bold text-slate-900 dark:text-white mr-1">
+                              {a.themeNumber}.
+                            </span>
+                            {a.themeText}
+                          </div>
+
+                          <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/70 text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
+                            {isSent ? (
+                              <>
+                                <p>
+                                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                    Destino:{' '}
+                                  </span>
+                                  {a.invitedCongregation}
+                                </p>
+                                {note && (
+                                  <p className="text-indigo-700 dark:text-indigo-300 font-medium">
+                                    {note}
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <p>
+                                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                    Congregação:{' '}
+                                  </span>
+                                  {a.congregation}
+                                </p>
+                                {a.invitedCongregation &&
+                                  a.invitedCongregation !== a.congregation && (
+                                    <p>
+                                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                        Origem:{' '}
+                                      </span>
+                                      {a.invitedCongregation}
+                                    </p>
+                                  )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop table (5 colunas espaçosas para evitar cortes) */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                          <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                            Data / Mês
+                          </th>
+                          <th className="py-3 px-2.5 font-semibold">Orador</th>
+                          <th className="py-3 px-2.5 font-semibold">
+                            {listFilter === 'enviado'
+                              ? 'Destino'
+                              : listFilter === 'recebido'
+                              ? 'Congregação'
+                              : 'Congregação / Destino'}
+                          </th>
+                          <th className="py-3 px-2.5 font-semibold">Tema</th>
+                          {isElder && (
+                            <th className="py-3 px-2.5 text-right font-semibold whitespace-nowrap">
+                              Ações
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {filteredAssignments.map((a) => {
+                          const { direction: dir, note } = parseAssignmentDirection(a);
+                          const isSent = dir === 'enviado';
+                          return (
+                            <tr
+                              key={a.id}
+                              className={`transition-colors align-top ${
+                                editingId === a.id
+                                  ? 'bg-blue-50/80 dark:bg-blue-950/30'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                              }`}
+                            >
+                              <td className="py-3 px-2.5 whitespace-nowrap">
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {formatDateBR(a.date)}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">
+                                  {a.month}
+                                </div>
+                              </td>
+                              <td className="py-3 px-2.5 font-semibold text-blue-700 dark:text-blue-400">
+                                {a.speakerName}
+                              </td>
+                              <td className="py-3 px-2.5">
+                                {isSent ? (
+                                  <div className="space-y-1">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300">
+                                      <ArrowUpRight className="w-3 h-3" />
+                                      Enviado
+                                    </span>
+                                    <div className="font-medium text-slate-900 dark:text-white">
+                                      Destino: {a.invitedCongregation}
+                                    </div>
+                                    {note && (
+                                      <div className="text-[11px] text-indigo-700 dark:text-indigo-300">
+                                        {note}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-medium text-slate-900 dark:text-white">
+                                        {a.congregation}
+                                      </span>
+                                      {listFilter === 'todos' && (
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300">
+                                          <ArrowDownLeft className="w-2.5 h-2.5" />
+                                          Recebido
+                                        </span>
+                                      )}
+                                    </div>
+                                    {a.invitedCongregation &&
+                                      a.invitedCongregation !== a.congregation && (
+                                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                          {a.invitedCongregation}
+                                        </div>
+                                      )}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-2.5 text-slate-700 dark:text-slate-300 leading-snug">
+                                <span className="font-bold text-slate-900 dark:text-white mr-1">
+                                  {a.themeNumber}.
+                                </span>
+                                {a.themeText}
+                              </td>
+                              {isElder && (
+                                <td className="py-3 px-2.5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEdit(a)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
+                                      title="Corrigir designação"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                      Corrigir
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDelete(a.id)}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors"
+                                      title="Excluir designação"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </div>
