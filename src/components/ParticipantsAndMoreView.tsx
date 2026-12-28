@@ -3,9 +3,11 @@ import {
   Bell,
   Briefcase,
   Check,
+  ExternalLink,
   HeartHandshake,
   History,
   LogOut,
+  MapPin,
   MessageCircle,
   Moon,
   Plus,
@@ -414,30 +416,54 @@ export const ParticipantsAndMoreView: React.FC<ParticipantsAndMoreViewProps> = (
               </button>
 
               {isElder && (
-                <button
-                  type="button"
-                  onClick={() => setSubSection('inativos_pastoreio')}
-                  className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div className="w-10 h-10 shrink-0 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-700 dark:text-amber-300">
-                      <HeartHandshake className="w-5 h-5" />
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSubSection('inativos_pastoreio')}
+                    className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      <div className="w-10 h-10 shrink-0 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-700 dark:text-amber-300">
+                        <HeartHandshake className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
+                          Inativos & Afastados (Pastoreio)
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {
+                            inactivePastoringRecords.filter((r) => r.status !== 'reativado')
+                              .length
+                          }{' '}
+                          em acompanhamento · Anciãos, Servos, Pioneiros e Publicadores
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
-                        Inativos & Afastados (Pastoreio)
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                        {
-                          inactivePastoringRecords.filter((r) => r.status !== 'reativado')
-                            .length
-                        }{' '}
-                        em acompanhamento · Anciãos, Servos, Pioneiros e Publicadores
-                      </p>
+                    <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
+                  </button>
+
+                  <a
+                    href="https://vdyr8-my.sharepoint.com/shared?listurl=https%3A%2F%2Fvdyr8%2Esharepoint%2Ecom%2FShared%20Documents&viewid=6f098093%2D0ea4%2D4a97%2D817e%2Da2138253a40a&wdOrigin=OFFICECOM%2DWEB%2EREDIRECT&ocdi=noRedirect&id=%2FShared%20Documents%2FTerrit%C3%B3riosJReis%5FCart%C3%B5es%2Epdf&parent=%2FShared%20Documents&weburl=%2F&share=cQqmlO0ktBI1Tqp71u1n26cdEgUDCU4F4vlS%2Ds7tXLIEx5Xr4w"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[60px] py-3.5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      <div className="w-10 h-10 shrink-0 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-700 dark:text-emerald-300">
+                        <MapPin className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
+                          Territórios (Cartões PDF)
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                          Abre no SharePoint em nova aba · Uso exclusivo dos anciãos
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <span className="text-slate-400 shrink-0" aria-hidden="true">›</span>
-                </button>
+                    <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                  </a>
+                </>
               )}
             </div>
           </section>
